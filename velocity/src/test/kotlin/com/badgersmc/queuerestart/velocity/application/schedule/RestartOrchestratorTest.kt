@@ -88,6 +88,7 @@ class RestartOrchestratorTest {
         override fun broadcast(target: ServerId, miniMessage: String, placeholders: Map<String, String>) {
             broadcasts += miniMessage
         }
+        override fun showTitle(target: ServerId, title: String, subtitle: String, placeholders: Map<String, String>) = Unit
         override fun disconnect(playerId: PlayerId, miniMessage: String, placeholders: Map<String, String>) {
             disconnects += DisconnectCall(playerId, miniMessage, placeholders)
             onDisconnect(playerId)

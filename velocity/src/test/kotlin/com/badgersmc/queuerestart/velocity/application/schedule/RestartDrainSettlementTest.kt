@@ -213,6 +213,7 @@ class RestartDrainSettlementTest {
         var holdDisconnectOpen = false
 
         override fun broadcast(target: ServerId, miniMessage: String, placeholders: Map<String, String>) = Unit
+        override fun showTitle(target: ServerId, title: String, subtitle: String, placeholders: Map<String, String>) = Unit
         override fun disconnect(playerId: PlayerId, miniMessage: String, placeholders: Map<String, String>) {
             disconnects += playerId
             proxy.playersOnTarget.remove(playerId)
