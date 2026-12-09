@@ -168,6 +168,8 @@ class QueueRestartPlugin @Inject constructor(
                 CountdownPresentation(
                     messageTemplate = latest.countdown.message,
                     t0Template = latest.countdown.messageT0,
+                    titleT0 = latest.countdown.titleT0,
+                    subtitleT0 = latest.countdown.subtitleT0,
                     soundResolver = { seconds -> CountdownSoundPolicy.resolve(latest.sounds, seconds.toLong()) },
                 )
             },
