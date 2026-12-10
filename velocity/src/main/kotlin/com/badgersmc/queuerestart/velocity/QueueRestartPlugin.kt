@@ -222,6 +222,11 @@ class QueueRestartPlugin @Inject constructor(
             pendingArmStore = pendingArmStore,
             options = backendOptions,
             companionIdentity = freshCompanionIdentity,
+            prepareDrain = pluginMessageAdapter::prepareDrain,
+            onDrainAborted = { target, reason ->
+                logger.warn("queue-restart: {} drain aborted: {}", target.value, reason)
+                if (networkServiceReady.get()) networkService.abortBackendDrain(target, reason)
+            },
             onRestartDispatchCommitted = { target, baseline, now ->
                 if (networkServiceReady.get()) {
                     networkService.commitBackendHandoffDispatch(target, baseline, now)

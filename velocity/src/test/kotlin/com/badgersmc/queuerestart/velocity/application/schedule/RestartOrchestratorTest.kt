@@ -154,6 +154,7 @@ class RestartOrchestratorTest {
             restartArg = "",
             pendingArmStore = pendingArmStore,
             companionIdentity = { baselineBootId },
+            prepareDrain = { _, _ -> java.util.concurrent.CompletableFuture.completedFuture(true) },
             onRestartDispatchCommitted = { target, baseline, _ ->
                 committed += target to baseline
                 dispatchCommitSucceeds
@@ -229,10 +230,9 @@ class RestartOrchestratorTest {
     @Test
     fun `COUNTDOWN begins draining exactly at T-0 regardless of legacy drain lead`() {
         val proxy = FakeProxy(
-            playersOnTarget = mutableSetOf(pid("alice"), pid("lurker")),
+            playersOnTarget = mutableSetOf(pid("alice")),
             reachable = mutableSetOf(hub),
         )
-        proxy.perms[pid("lurker")] = setOf("queuerestart.bypass.drain")
         val (orch, b) = setup(cfg = config(drainLead = 30), proxy = proxy)
         b.registry.get(survival).arm(cohort("alice"), durationSeconds = 60)
 
@@ -245,10 +245,12 @@ class RestartOrchestratorTest {
 
         orch.tick(t0.plusSeconds(60))
         assertThat(b.registry.get(survival).state).isEqualTo(RestartState.DRAINING)
+        assertThat(proxy.transfers).isEmpty()
+        orch.tick(t0.plusSeconds(61))
         assertThat(proxy.transfers.map { it.first }).containsExactly(pid("alice"))
 
         orch.tick(t0.plusSeconds(62))
-        assertThat(b.audience.disconnects.map { it.playerId }).containsExactly(pid("lurker"))
+        assertThat(b.audience.disconnects).isEmpty()
     }
 
     @Test
@@ -265,6 +267,8 @@ class RestartOrchestratorTest {
         assertThat(orch.prepareRestartHandoff(survival, b.baselineBootId)).isTrue()
         orch.tick(t0.plusSeconds(60))
 
+        assertThat(proxy.transfers).isEmpty()
+        orch.tick(t0.plusSeconds(61))
         assertThat(proxy.transfers).hasSize(2)
         assertThat(proxy.transfers.map { it.second }).allMatch { it == hub }
         assertThat(b.messaging.restartSent).isEmpty()
@@ -314,7 +318,7 @@ class RestartOrchestratorTest {
     }
 
     @Test
-    fun `failed transfers use custom disconnect after one settle interval then restart`() {
+    fun `failed transfers cancel the restart without disconnecting players`() {
         val proxy = FakeProxy(
             playersOnTarget = mutableSetOf(pid("stuck")),
             reachable = mutableSetOf(hub),
@@ -332,21 +336,15 @@ class RestartOrchestratorTest {
         orch.tick(t0.plusSeconds(11))
         assertThat(b.audience.disconnects).isEmpty()
 
-        orch.tick(t0.plusSeconds(12))
-        val disconnect = b.audience.disconnects.single()
-        assertThat(disconnect.playerId).isEqualTo(pid("stuck"))
-        assertThat(disconnect.message).contains("restarting")
-        assertThat(disconnect.placeholders["server"]).isEqualTo("survival")
-
-        val restartAt = t0.plusSeconds(13)
-        orch.tick(restartAt)
-        assertThat(b.pendingArmStore.peekDelivery(survival, restartAt)).isNotNull
-        assertThat(b.messaging.restartSent).isEmpty()
-        assertThat(b.registry.get(survival).state).isEqualTo(RestartState.RESTART_SENT)
+        val settledAt = t0.plusSeconds(13)
+        orch.tick(settledAt)
+        assertThat(b.audience.disconnects).isEmpty()
+        assertThat(b.pendingArmStore.peekDelivery(survival, settledAt)).isNull()
+        assertThat(b.registry.get(survival).state).isEqualTo(RestartState.IDLE)
     }
 
     @Test
-    fun `force timeout disconnects remaining players before immediate restart`() {
+    fun `force timeout cancels instead of kicking remaining players`() {
         val proxy = FakeProxy(
             playersOnTarget = mutableSetOf(pid("stuck")),
             reachable = mutableSetOf(hub),
@@ -365,10 +363,10 @@ class RestartOrchestratorTest {
         val restartAt = t0.plusSeconds(70)
         orch.tick(restartAt)
 
-        assertThat(b.audience.disconnects.map { it.playerId }).containsExactly(pid("stuck"))
-        assertThat(b.pendingArmStore.peekDelivery(survival, restartAt)).isNotNull
+        assertThat(b.audience.disconnects).isEmpty()
+        assertThat(b.pendingArmStore.peekDelivery(survival, restartAt)).isNull()
         assertThat(b.messaging.restartSent).isEmpty()
-        assertThat(b.registry.get(survival).state).isEqualTo(RestartState.RESTART_SENT)
+        assertThat(b.registry.get(survival).state).isEqualTo(RestartState.IDLE)
     }
 
     @Test

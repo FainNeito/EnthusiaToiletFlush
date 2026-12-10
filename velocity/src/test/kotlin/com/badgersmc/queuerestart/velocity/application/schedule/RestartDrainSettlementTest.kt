@@ -36,7 +36,23 @@ class RestartDrainSettlementTest {
     private val player = PlayerId(UUID.nameUUIDFromBytes("player".toByteArray()))
 
     @Test
-    fun `drain does not disconnect while Velocity transfer is still in flight`() {
+    fun `the first transfer leaves time for the zero-second notice`() {
+        val proxy = SettlementProxy(player, hub)
+        val fixture = fixture(proxy, SettlementAudience(proxy))
+        val now = Instant.EPOCH
+        fixture.registry.get(survival).arm(cohort(), durationSeconds = 5)
+        fixture.orchestrator.tick(now)
+        assertThat(fixture.orchestrator.prepareRestartHandoff(survival, fixture.baseline)).isTrue()
+        fixture.orchestrator.tick(now.plusSeconds(4))
+        assertThat(proxy.transfers).isZero()
+        fixture.orchestrator.tick(now.plusSeconds(5))
+        assertThat(proxy.transfers).isZero()
+        fixture.orchestrator.tick(now.plusSeconds(6))
+        assertThat(proxy.transfers).isEqualTo(1)
+    }
+
+    @Test
+    fun `drain waits for an in-flight transfer and aborts if it fails`() {
         val proxy = SettlementProxy(player, hub)
         val transfer = CompletableFuture<Boolean>()
         proxy.transferResult = transfer
@@ -56,9 +72,10 @@ class RestartDrainSettlementTest {
         transfer.complete(false)
         fixture.orchestrator.tick(t0.plusSeconds(13))
 
-        assertThat(audience.disconnects).containsExactly(player)
-        assertThat(fixture.dispatches[0]).isEqualTo(1)
-        assertThat(fixture.messaging.directRestarts).isZero()
+        fixture.orchestrator.tick(t0.plusSeconds(14))
+        assertThat(audience.disconnects).isEmpty()
+        assertThat(fixture.dispatches[0]).isZero()
+        assertThat(fixture.registry.get(survival).state.name).isEqualTo("IDLE")
     }
 
     @Test
@@ -75,8 +92,8 @@ class RestartDrainSettlementTest {
         assertThat(fixture.orchestrator.prepareRestartHandoff(survival, fixture.baseline)).isTrue()
         fixture.orchestrator.tick(t0.plusSeconds(10))
 
-        proxy.playersOnTarget.clear()
         fixture.orchestrator.tick(t0.plusSeconds(11))
+        proxy.playersOnTarget.clear()
         assertThat(fixture.dispatches[0]).isZero()
 
         transfer.complete(true)
@@ -87,56 +104,44 @@ class RestartDrainSettlementTest {
     }
 
     @Test
-    fun `restart publication waits for fallback disconnect settlement`() {
+    fun `transfer waits for authenticated combat protection readiness after the title`() {
         val proxy = SettlementProxy(player, hub)
-        proxy.transferResult = CompletableFuture.completedFuture(false)
-        val audience = SettlementAudience(proxy).apply { holdDisconnectOpen = true }
-        val fixture = fixture(proxy, audience)
-        val t0 = Instant.parse("2026-01-01T00:00:00Z")
-
-        fixture.registry.get(survival).arm(cohort(), durationSeconds = 10)
-        fixture.orchestrator.tick(t0)
+        val preparation = CompletableFuture<Boolean>()
+        val fixture = fixture(proxy, SettlementAudience(proxy), preparation)
+        val now = Instant.EPOCH
+        fixture.registry.get(survival).arm(cohort(), durationSeconds = 5)
+        fixture.orchestrator.tick(now)
         assertThat(fixture.orchestrator.prepareRestartHandoff(survival, fixture.baseline)).isTrue()
-        fixture.orchestrator.tick(t0.plusSeconds(10))
-        fixture.orchestrator.tick(t0.plusSeconds(12))
-
-        assertThat(audience.disconnects).containsExactly(player)
-        assertThat(fixture.dispatches[0]).isZero()
-
-        proxy.playersOnTarget.remove(player)
-        audience.disconnectResult.complete(true)
-        fixture.orchestrator.tick(t0.plusSeconds(13))
-
-        assertThat(fixture.dispatches[0]).isEqualTo(1)
-        assertThat(fixture.messaging.directRestarts).isZero()
+        fixture.orchestrator.tick(now.plusSeconds(5))
+        fixture.orchestrator.tick(now.plusSeconds(6))
+        assertThat(proxy.transfers).isZero()
+        preparation.complete(true)
+        fixture.orchestrator.tick(now.plusSeconds(7))
+        assertThat(proxy.transfers).isEqualTo(1)
     }
 
     @Test
-    fun `force timeout publishes restart when disconnect settlement never completes`() {
+    fun `missing readiness aborts without transfer disconnect or shutdown`() {
         val proxy = SettlementProxy(player, hub)
-        proxy.transferResult = CompletableFuture.completedFuture(false)
-        val audience = SettlementAudience(proxy).apply { holdDisconnectOpen = true }
-        val fixture = fixture(proxy, audience)
-        val t0 = Instant.parse("2026-01-01T00:00:00Z")
-
-        fixture.registry.get(survival).arm(cohort(), durationSeconds = 10)
-        fixture.orchestrator.tick(t0)
+        val audience = SettlementAudience(proxy)
+        val fixture = fixture(proxy, audience, CompletableFuture())
+        val now = Instant.EPOCH
+        fixture.registry.get(survival).arm(cohort(), durationSeconds = 5)
+        fixture.orchestrator.tick(now)
         assertThat(fixture.orchestrator.prepareRestartHandoff(survival, fixture.baseline)).isTrue()
-        fixture.orchestrator.tick(t0.plusSeconds(10))
-        fixture.orchestrator.tick(t0.plusSeconds(12))
-
-        assertThat(audience.disconnects).containsExactly(player)
-        assertThat(audience.disconnectResult).isNotDone()
-        assertThat(fixture.dispatches[0]).isZero()
-
-        fixture.orchestrator.tick(t0.plusSeconds(130))
-
-        assertThat(audience.disconnectResult).isNotDone()
-        assertThat(fixture.dispatches[0]).isEqualTo(1)
-        assertThat(fixture.messaging.directRestarts).isZero()
+        fixture.orchestrator.tick(now.plusSeconds(5))
+        fixture.orchestrator.tick(now.plusSeconds(10))
+        assertThat(proxy.transfers).isZero()
+        assertThat(audience.disconnects).isEmpty()
+        assertThat(fixture.pending.peekDelivery(survival, now.plusSeconds(10))).isNull()
+        assertThat(fixture.registry.get(survival).state.name).isEqualTo("IDLE")
     }
 
-    private fun fixture(proxy: SettlementProxy, audience: SettlementAudience): Fixture {
+    private fun fixture(
+        proxy: SettlementProxy,
+        audience: SettlementAudience,
+        preparation: CompletableFuture<Boolean> = CompletableFuture.completedFuture(true),
+    ): Fixture {
         val registry = CoordinatorRegistry()
         val messaging = SettlementMessaging()
         val pending = PendingArmStore()
@@ -173,6 +178,7 @@ class RestartDrainSettlementTest {
             configSupplier = { cfg },
             pendingArmStore = pending,
             companionIdentity = { baseline },
+            prepareDrain = { _, _ -> preparation },
             onRestartDispatchCommitted = { _, _, _ ->
                 dispatches[0]++
                 true
@@ -195,6 +201,7 @@ class RestartDrainSettlementTest {
 
     private class SettlementProxy(player: PlayerId, private val hub: ServerId) : ProxyPort {
         val playersOnTarget = mutableSetOf(player)
+        var transfers = 0
         var transferResult: CompletionStage<Boolean> = CompletableFuture.completedFuture(true)
 
         override fun isOnline(playerId: PlayerId) = true
@@ -202,7 +209,10 @@ class RestartDrainSettlementTest {
         override fun isReachable(serverId: ServerId) = serverId == hub
         override fun playersOn(serverId: ServerId): Set<PlayerId> = playersOnTarget.toSet()
         override fun transferPlayer(playerId: PlayerId, target: ServerId) = Unit
-        override fun transferPlayerAwaitable(playerId: PlayerId, target: ServerId): CompletionStage<Boolean> = transferResult
+        override fun transferPlayerAwaitable(playerId: PlayerId, target: ServerId): CompletionStage<Boolean> {
+            transfers++
+            return transferResult
+        }
         override fun registeredServerIds(): Set<ServerId> = setOf(hub)
         override fun pingForSchedule(serverId: ServerId): BackendSchedule? = null
     }
