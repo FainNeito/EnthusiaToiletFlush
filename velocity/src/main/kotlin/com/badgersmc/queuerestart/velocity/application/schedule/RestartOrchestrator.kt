@@ -55,6 +55,8 @@ class RestartOrchestrator(
     private val pendingArmStore: PendingArmStore = PendingArmStore(),
     private val options: BackendRestartOptions = BackendRestartOptions(),
     private val companionIdentity: (ServerId) -> UUID? = { null },
+    private val prepareDrain: (ServerId, Int) -> CompletableFuture<Boolean>,
+    private val onDrainAborted: (ServerId, String) -> Unit = { _, _ -> },
     private val onRestartDispatchCommitted: (ServerId, UUID, Instant) -> Boolean = { _, _, _ -> true },
 ) {
 
@@ -63,9 +65,9 @@ class RestartOrchestrator(
         var drainStartedAt: Instant? = null,
         var pendingBatches: ArrayDeque<List<PlayerId>> = ArrayDeque(),
         var nextBatchAt: Instant? = null,
-        var fallbackDisconnectIssued: Boolean = false,
+        var preparation: CompletableFuture<Boolean>? = null,
+        var titleShownAt: Instant? = null,
         val transferResults: MutableMap<PlayerId, CompletableFuture<Boolean>> = mutableMapOf(),
-        val disconnectResults: MutableMap<PlayerId, CompletableFuture<Boolean>> = mutableMapOf(),
         var restartDeliveryId: UUID? = null,
         var preparedBaselineBootId: UUID? = null,
     )
@@ -191,8 +193,7 @@ class RestartOrchestrator(
     private fun startDrain(target: ServerId, cfg: QueueRestartConfig, s: TargetState, now: Instant) {
         s.drainStartedAt = now
         s.transferResults.clear()
-        s.disconnectResults.clear()
-        s.fallbackDisconnectIssued = false
+        s.titleShownAt = now
         // Drain whoever's actually on the target right now. Cohort is the
         // arm-time roster (REQ-030) and only governs rejoin — using it for
         // drain would skip players who joined after arming.
@@ -206,67 +207,87 @@ class RestartOrchestrator(
         }
         val batches = planner.plan(candidates, cfg.drain.drainOrder, cfg.drain.batchSize)
         s.pendingBatches = ArrayDeque(batches)
-        s.nextBatchAt = now
-        // Dispatch first batch immediately so single-tick tests see progress.
-        dispatchDueBatches(cfg, s, now)
-        // A roster can become empty slightly before Velocity completes the
-        // connection request. Do not restart underneath an in-flight transfer.
-        if (proxy.playersOn(target).isEmpty() && s.transferResults.values.all { it.isDone }) {
+        s.nextBatchAt = now.plusSeconds(1)
+        if (candidates.isEmpty()) {
             sendRestart(target, s, now)
+            return
         }
+        val baseline = s.preparedBaselineBootId
+        if (baseline == null || companionIdentity(target) != baseline) {
+            abortDrain(target, "the authenticated backend is unavailable before drain")
+            return
+        }
+        if (batches.sumOf { it.size } != candidates.size ||
+            hubResolver.resolve(cfg.hubServer, cfg.fallbackHubs) == null
+        ) {
+            abortDrain(target, "a safe hub transfer is unavailable for one or more players")
+            return
+        }
+        s.preparation = prepareDrain(target, cfg.drain.forceDrainTimeoutSeconds + 30)
+            .exceptionally { false }
     }
 
     private fun tickDraining(target: ServerId, cfg: QueueRestartConfig, s: TargetState, now: Instant) {
-        dispatchDueBatches(cfg, s, now)
+        val titleAt = s.titleShownAt ?: return
+        val preparation = s.preparation
+        if (preparation != null) {
+            if (!preparation.isDone) {
+                if (!now.isBefore(titleAt.plusSeconds(5))) {
+                    abortDrain(target, "timed out confirming CombatLogX was disabled")
+                }
+                return
+            }
+            if (!preparation.getNow(false)) {
+                abortDrain(target, "the backend did not confirm CombatLogX was disabled")
+                return
+            }
+        }
+        if (now.isBefore(titleAt.plusSeconds(1))) return
+
+        val started = s.drainStartedAt ?: now
+        val timedOut = Duration.between(started, now).seconds >= cfg.drain.forceDrainTimeoutSeconds
+        if (preparation != null && companionIdentity(target) != s.preparedBaselineBootId) {
+            abortDrain(target, "the authenticated backend changed during drain")
+            return
+        }
+        if (!timedOut) dispatchDueBatches(target, cfg, s, now)
 
         val remaining = proxy.playersOn(target)
-        val started = s.drainStartedAt ?: now
-        val elapsed = Duration.between(started, now).seconds
-        val timedOut = elapsed >= cfg.drain.forceDrainTimeoutSeconds
         val transfersComplete = s.transferResults.values.all { it.isDone }
-
-        if (remaining.isEmpty()) {
-            if (transfersComplete || timedOut) {
+        if (remaining.isEmpty() && transfersComplete) {
+            // A player leaving independently does not make an attempted transfer succeed.
+            if (s.transferResults.values.all { it.getNow(false) == true }) {
                 sendRestart(target, s, now)
+            } else {
+                abortDrain(target, "a hub transfer failed")
             }
             return
         }
-
-        val transferSettled = s.pendingBatches.isEmpty() &&
-            transfersComplete &&
+        val transferSettled = s.pendingBatches.isEmpty() && transfersComplete &&
             s.nextBatchAt?.let { !now.isBefore(it) } == true
-
-        // Do not infer transfer completion from elapsed time alone. Velocity's
-        // connection request may still be resolving even after the batch cadence
-        // elapsed; disconnecting at that point races the successful hub move.
-        if ((transferSettled || timedOut) && !s.fallbackDisconnectIssued) {
-            remaining.forEach { playerId ->
-                s.disconnectResults[playerId] = audience.disconnectAndAwait(
-                    playerId,
-                    cfg.accessMessages.drainDisconnect,
-                    mapOf("server" to target.value, "hub" to cfg.hubServer.value),
-                ).toCompletableFuture().exceptionally { false }
-            }
-            s.fallbackDisconnectIssued = true
-        }
-
-        // Successful disconnect settlement is the normal restart path. The
-        // configured force timeout remains a hard upper bound even if an
-        // adapter returns a disconnect stage that never completes.
-        if (s.fallbackDisconnectIssued) {
-            val disconnectsSettled = s.disconnectResults.values.all { it.isDone && it.getNow(false) }
-            if (disconnectsSettled || timedOut) {
-                sendRestart(target, s, now)
-            }
+        if (transferSettled || timedOut) {
+            abortDrain(target, "hub transfers did not settle safely")
         }
     }
 
-    private fun dispatchDueBatches(cfg: QueueRestartConfig, s: TargetState, now: Instant) {
+    private fun abortDrain(target: ServerId, detail: String) {
+        val silent = options.isSilent(target)
+        resolveAfterManualReview(target)
+        if (!silent && proxy.playersOn(target).isNotEmpty()) {
+            val cfg = configSupplier()
+            audience.broadcast(target, cfg.countdown.cancelMessage, mapOf("server" to target.value))
+        }
+        onDrainAborted(target, detail)
+    }
+
+    private fun dispatchDueBatches(target: ServerId, cfg: QueueRestartConfig, s: TargetState, now: Instant) {
         val intervalMillis = (cfg.drain.batchIntervalTicks * 50L) // 1 tick = 50ms
         while (s.pendingBatches.isNotEmpty() && (s.nextBatchAt == null || !now.isBefore(s.nextBatchAt))) {
             val batch = s.pendingBatches.removeFirst()
             val hub = hubResolver.resolve(cfg.hubServer, cfg.fallbackHubs)
+            val stillOnSource = proxy.playersOn(target)
             for (pid in batch) {
+                if (pid !in stillOnSource) continue
                 s.transferResults[pid] = if (hub == null) {
                     CompletableFuture.completedFuture(false)
                 } else {

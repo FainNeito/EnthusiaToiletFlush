@@ -71,7 +71,7 @@ class AdventureAudienceAdapter(
             cue.pitch,
         )
         val players = playersOn(target).toList()
-        players.forEach { it.playSound(sound) }
+        players.forEach { it.playSound(sound, Sound.Emitter.self()) }
         logger.info(
             "queue-restart: dispatched sound key={} vol={} pitch={} to {} player(s) on {}",
             cue.key, cue.volume, cue.pitch, players.size, target.value,
