@@ -255,7 +255,12 @@ class RestartOrchestrator(
         val remaining = proxy.playersOn(target)
         val transfersComplete = s.transferResults.values.all { it.isDone }
         if (remaining.isEmpty() && transfersComplete) {
-            sendRestart(target, s, now)
+            // A player leaving independently does not make an attempted transfer succeed.
+            if (s.transferResults.values.all { it.getNow(false) == true }) {
+                sendRestart(target, s, now)
+            } else {
+                abortDrain(target, "a hub transfer failed")
+            }
             return
         }
         val transferSettled = s.pendingBatches.isEmpty() && transfersComplete &&

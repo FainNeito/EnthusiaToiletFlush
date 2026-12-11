@@ -104,6 +104,53 @@ class RestartDrainSettlementTest {
     }
 
     @Test
+    fun `failed transfer aborts even when the player independently leaves the source`() {
+        val proxy = SettlementProxy(player, hub)
+        val transfer = CompletableFuture<Boolean>()
+        proxy.transferResult = transfer
+        val audience = SettlementAudience(proxy)
+        val fixture = fixture(proxy, audience)
+        val t0 = Instant.EPOCH
+        fixture.registry.get(survival).arm(cohort(), durationSeconds = 10)
+        fixture.orchestrator.tick(t0)
+        assertThat(fixture.orchestrator.prepareRestartHandoff(survival, fixture.baseline)).isTrue()
+        fixture.orchestrator.tick(t0.plusSeconds(10))
+        fixture.orchestrator.tick(t0.plusSeconds(11))
+        assertThat(proxy.transfers).isEqualTo(1)
+
+        proxy.playersOnTarget.clear()
+        fixture.orchestrator.tick(t0.plusSeconds(12))
+        assertThat(fixture.registry.get(survival).state.name).isEqualTo("DRAINING")
+        assertThat(fixture.dispatches[0]).isZero()
+
+        transfer.complete(false)
+        fixture.orchestrator.tick(t0.plusSeconds(13))
+        assertThat(fixture.registry.get(survival).state.name).isEqualTo("IDLE")
+        assertThat(fixture.dispatches[0]).isZero()
+        assertThat(fixture.pending.peekDelivery(survival, t0.plusSeconds(13))).isNull()
+        assertThat(fixture.messaging.directRestarts).isZero()
+        assertThat(audience.disconnects).isEmpty()
+    }
+
+    @Test
+    fun `a player who leaves while still queued requires no transfer`() {
+        val proxy = SettlementProxy(player, hub)
+        val fixture = fixture(proxy, SettlementAudience(proxy))
+        val t0 = Instant.EPOCH
+        fixture.registry.get(survival).arm(cohort(), durationSeconds = 10)
+        fixture.orchestrator.tick(t0)
+        assertThat(fixture.orchestrator.prepareRestartHandoff(survival, fixture.baseline)).isTrue()
+        fixture.orchestrator.tick(t0.plusSeconds(10))
+
+        proxy.playersOnTarget.clear()
+        fixture.orchestrator.tick(t0.plusSeconds(11))
+        assertThat(proxy.transfers).isZero()
+        assertThat(fixture.dispatches[0]).isEqualTo(1)
+        assertThat(fixture.pending.peekDelivery(survival, t0.plusSeconds(11))).isNotNull()
+    }
+
+
+    @Test
     fun `transfer waits for authenticated combat protection readiness after the title`() {
         val proxy = SettlementProxy(player, hub)
         val preparation = CompletableFuture<Boolean>()
