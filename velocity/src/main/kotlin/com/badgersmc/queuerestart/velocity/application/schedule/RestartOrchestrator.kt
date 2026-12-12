@@ -223,8 +223,8 @@ class RestartOrchestrator(
             abortDrain(target, "a safe hub transfer is unavailable for one or more players")
             return
         }
-        s.preparation = prepareDrain(target, cfg.drain.forceDrainTimeoutSeconds + 30)
-            .exceptionally { false }
+        // Once preparation is required, an exception must never look like a skipped check.
+        s.preparation = drainResult { prepareDrain(target, cfg.drain.forceDrainTimeoutSeconds + 30) }
     }
 
     private fun tickDraining(target: ServerId, cfg: QueueRestartConfig, s: TargetState, now: Instant) {
@@ -250,17 +250,20 @@ class RestartOrchestrator(
             abortDrain(target, "the authenticated backend changed during drain")
             return
         }
-        if (!timedOut) dispatchDueBatches(target, cfg, s, now)
+        // Do not move another batch after an earlier request has already failed.
+        if (!timedOut && !s.hasRejectedTransfer()) dispatchDueBatches(target, cfg, s, now)
 
         val remaining = proxy.playersOn(target)
+        // Read completion before success: a future that resolves during the scan
+        // will be revisited next tick, never mistaken for an acknowledgement.
         val transfersComplete = s.transferResults.values.all { it.isDone }
+        if (s.hasRejectedTransfer()) {
+            val elapsed = Duration.between(started, now).toMillis().coerceAtLeast(0)
+            abortDrain(target, "a hub transfer failed (attempts: ${s.transferResults.size}, drain elapsed: ${elapsed}ms)")
+            return
+        }
         if (remaining.isEmpty() && transfersComplete) {
-            // A player leaving independently does not make an attempted transfer succeed.
-            if (s.transferResults.values.all { it.getNow(false) == true }) {
-                sendRestart(target, s, now)
-            } else {
-                abortDrain(target, "a hub transfer failed")
-            }
+            sendRestart(target, s, now)
             return
         }
         val transferSettled = s.pendingBatches.isEmpty() && transfersComplete &&
@@ -273,12 +276,16 @@ class RestartOrchestrator(
     private fun abortDrain(target: ServerId, detail: String) {
         val silent = options.isSilent(target)
         resolveAfterManualReview(target)
+        // Persist the failure before optional player messaging can throw.
+        onDrainAborted(target, detail)
         if (!silent && proxy.playersOn(target).isNotEmpty()) {
             val cfg = configSupplier()
             audience.broadcast(target, cfg.countdown.cancelMessage, mapOf("server" to target.value))
         }
-        onDrainAborted(target, detail)
     }
+
+    private fun TargetState.hasRejectedTransfer(): Boolean =
+        transferResults.values.any { it.isDone && !it.getNow(false) }
 
     private fun dispatchDueBatches(target: ServerId, cfg: QueueRestartConfig, s: TargetState, now: Instant) {
         val intervalMillis = (cfg.drain.batchIntervalTicks * 50L) // 1 tick = 50ms
@@ -288,15 +295,27 @@ class RestartOrchestrator(
             val stillOnSource = proxy.playersOn(target)
             for (pid in batch) {
                 if (pid !in stillOnSource) continue
-                s.transferResults[pid] = if (hub == null) {
+                val transfer = if (hub == null) {
                     CompletableFuture.completedFuture(false)
                 } else {
-                    proxy.transferPlayerAwaitable(pid, hub).toCompletableFuture().exceptionally { false }
+                    drainResult { proxy.transferPlayerAwaitable(pid, hub).toCompletableFuture() }
                 }
+                s.transferResults[pid] = transfer
+                if (transfer.isDone && !transfer.getNow(false)) return
             }
             s.nextBatchAt = now.plusMillis(intervalMillis)
         }
     }
+
+    // Request creation can throw before returning a future. An exceptional, cancelled or
+    // empty result is never an acknowledgement, even if the original server empties later.
+    private inline fun drainResult(request: () -> CompletableFuture<Boolean>): CompletableFuture<Boolean> =
+        try {
+            request().handle { ok, failure -> failure == null && ok == true }
+        } catch (failure: Exception) {
+            if (failure is InterruptedException) Thread.currentThread().interrupt()
+            CompletableFuture.completedFuture(false)
+        }
 
     /** Persisted plan authority calls this before T-0 side effects are allowed. */
     @Synchronized
