@@ -8,7 +8,6 @@ import com.mojang.brigadier.tree.LiteralCommandNode
 import com.velocitypowered.api.command.BrigadierCommand
 import com.velocitypowered.api.command.CommandSource
 import net.kyori.adventure.text.Component
-import net.kyori.adventure.text.format.NamedTextColor
 
 /**
  * Brigadier shim for `/qrestart`. Permission-gated on
@@ -33,7 +32,7 @@ class QRestartAdminCommand(
         val root = BrigadierCommand.literalArgumentBuilder(LITERAL)
             .requires { it.hasPermission(PERMISSION) }
             .executes { ctx ->
-                send(ctx, "<red>Usage: /$LITERAL reload | trigger <scheduleName> | resolve <planIdPrefix>")
+                send(ctx, "<#f2aaa2>Usage: /$LITERAL reload | trigger <scheduleName> | resolve <planIdPrefix>")
                 0
             }
             .then(
@@ -57,7 +56,7 @@ class QRestartAdminCommand(
                             },
                     )
                     .executes { ctx ->
-                        send(ctx, "<red>Usage: /$LITERAL trigger <scheduleName>")
+                        send(ctx, "<#f2aaa2>Usage: /$LITERAL trigger <scheduleName>")
                         0
                     },
             )
@@ -73,7 +72,7 @@ class QRestartAdminCommand(
                         },
                     )
                     .executes { ctx ->
-                        send(ctx, "<red>Usage: /$LITERAL resolve <planIdPrefix>")
+                        send(ctx, "<#f2aaa2>Usage: /$LITERAL resolve <planIdPrefix>")
                         0
                     },
             )
@@ -85,33 +84,33 @@ class QRestartAdminCommand(
     private fun renderResult(ctx: CommandContext<CommandSource>, result: AdminCommandResult) {
         when (result) {
             is AdminCommandResult.Reloaded ->
-                send(ctx, "<green>Config + cron reloaded. In-flight countdowns preserved.")
+                send(ctx, "<#b6d7a8>Config + cron reloaded. In-flight countdowns preserved.")
             is AdminCommandResult.Triggered ->
-                ctx.source.sendMessage(
-                    Component.text("Triggered schedule ", NamedTextColor.GREEN)
-                        .append(Component.text(result.schedule, NamedTextColor.WHITE))
-                        .append(Component.text(".", NamedTextColor.GREEN)),
+                ctx.source.restartMessage(
+                    Component.text("Triggered schedule ", RestartTheme.success)
+                        .append(Component.text(result.schedule, RestartTheme.cream))
+                        .append(Component.text(".", RestartTheme.success)),
                 )
             is AdminCommandResult.Resolved ->
-                ctx.source.sendMessage(
-                    Component.text("Resolved NEEDS_REVIEW plan ", NamedTextColor.YELLOW)
-                        .append(Component.text(result.plan, NamedTextColor.WHITE))
+                ctx.source.restartMessage(
+                    Component.text("Resolved NEEDS_REVIEW plan ", RestartTheme.gold)
+                        .append(Component.text(result.plan, RestartTheme.cream))
                         .append(
                             Component.text(
                                 ". Verify the network manually before reopening access.",
-                                NamedTextColor.YELLOW,
+                                RestartTheme.gold,
                             ),
                         ),
                 )
             is AdminCommandResult.Rejected ->
-                ctx.source.sendMessage(
-                    Component.text("Rejected: ", NamedTextColor.RED)
-                        .append(Component.text(result.reason, NamedTextColor.WHITE)),
+                ctx.source.restartMessage(
+                    Component.text("Rejected: ", RestartTheme.error)
+                        .append(Component.text(result.reason, RestartTheme.cream)),
                 )
         }
     }
 
     private fun send(ctx: CommandContext<CommandSource>, mini: String) {
-        ctx.source.sendRichMessage(mini)
+        ctx.source.restartRichMessage(mini)
     }
 }

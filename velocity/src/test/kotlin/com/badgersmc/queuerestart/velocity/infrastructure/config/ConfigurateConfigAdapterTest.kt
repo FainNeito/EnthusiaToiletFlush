@@ -136,7 +136,7 @@ class ConfigurateConfigAdapterTest {
         val chime = SoundCue("minecraft:entity.player.levelup", 0.55f, 1.0f)
         val audibleMarks = marks.filter { CountdownSoundPolicy.resolve(cfg.sounds, it) == chime }
 
-        assertThat(audibleMarks).containsExactly(600L, 300L, 60L, 30L, 5L, 4L, 3L, 2L, 1L)
+        assertThat(audibleMarks).containsExactlyElementsOf(marks)
         assertThat(CountdownSoundPolicy.resolve(cfg.sounds, 0)).isEqualTo(chime.copy(pitch = 2.0f))
         assertThat(cfg.countdown.message).contains("<#ffcf1f>✦ <bold>ENTHUSIA</bold></#ffcf1f>")
         assertThat(cfg.countdown.cancelMessage).contains("restart cancelled")

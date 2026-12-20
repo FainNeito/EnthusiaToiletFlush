@@ -49,6 +49,7 @@ import com.badgersmc.queuerestart.velocity.infrastructure.velocity.ProxyPingArmR
 import com.badgersmc.queuerestart.velocity.infrastructure.velocity.QueueAdapter
 import com.badgersmc.queuerestart.velocity.infrastructure.velocity.VelocityProxyServerBackend
 import com.badgersmc.queuerestart.velocity.infrastructure.velocity.VelocityQueueManagerBackend
+import com.badgersmc.queuerestart.velocity.infrastructure.velocity.RestartNoticeRenderer
 import com.badgersmc.queuerestart.velocity.infrastructure.velocity.VelocityNetworkControl
 import com.google.inject.Inject
 import com.velocitypowered.api.event.Subscribe
@@ -89,7 +90,7 @@ class QueueRestartPlugin @Inject constructor(
 
     @Subscribe
     fun onInit(@Suppress("UNUSED_PARAMETER") event: ProxyInitializeEvent) {
-        logger.info("queue-restart 0.1.0-SNAPSHOT initialising...")
+        logger.info("EnthusiaToiletFlush initialising...")
 
         val configPath = ensureDefaultConfig()
         val config: ConfigPort = ConfigurateConfigAdapter(configPath) { warning ->
@@ -123,6 +124,7 @@ class QueueRestartPlugin @Inject constructor(
         val networkControl = VelocityNetworkControl(
             proxy = proxy,
             accessMessages = { cfgSnapshot().accessMessages },
+            noticeRenderer = RestartNoticeRenderer { cfgSnapshot().countdown },
         )
         proxy.eventManager.register(this, networkControl)
         // Break the adapter↔transport construction cycle with a one-shot

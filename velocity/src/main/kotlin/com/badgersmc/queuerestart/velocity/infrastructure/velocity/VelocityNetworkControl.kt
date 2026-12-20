@@ -6,6 +6,7 @@ import com.badgersmc.queuerestart.velocity.application.ports.RestartNotice
 import com.badgersmc.queuerestart.velocity.application.ports.SoundCue
 import com.badgersmc.queuerestart.velocity.application.ports.TransferSummary
 import com.badgersmc.queuerestart.velocity.domain.id.ServerId
+import com.badgersmc.queuerestart.velocity.infrastructure.audience.CountdownSounds
 import com.badgersmc.queuerestart.velocity.infrastructure.audience.MiniMessageRenderer
 import com.velocitypowered.api.event.ResultedEvent
 import com.velocitypowered.api.event.Subscribe
@@ -13,8 +14,6 @@ import com.velocitypowered.api.event.connection.LoginEvent
 import com.velocitypowered.api.proxy.Player
 import com.velocitypowered.api.proxy.ProxyServer
 import com.velocitypowered.api.proxy.server.RegisteredServer
-import net.kyori.adventure.key.Key
-import net.kyori.adventure.sound.Sound
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -33,12 +32,14 @@ class VelocityNetworkControl(
 
     override fun broadcast(notice: RestartNotice) {
         val component = noticeRenderer.notice(notice)
-        proxy.allPlayers.forEach { it.sendMessage(component) }
+        val title = if (notice.heading == "RESTARTING NOW") noticeRenderer.finalTitle() else null
+        proxy.allPlayers.forEach { player ->
+            if (title == null) player.sendMessage(component) else player.showTitle(title)
+        }
     }
 
     override fun playSound(cue: SoundCue) {
-        val sound = Sound.sound(Key.key(cue.key), Sound.Source.MASTER, cue.volume, cue.pitch)
-        proxy.allPlayers.forEach { it.playSound(sound, Sound.Emitter.self()) }
+        CountdownSounds.play(proxy.allPlayers.toList(), cue, "network")
     }
 
     override fun disconnectAll(notice: RestartNotice) {

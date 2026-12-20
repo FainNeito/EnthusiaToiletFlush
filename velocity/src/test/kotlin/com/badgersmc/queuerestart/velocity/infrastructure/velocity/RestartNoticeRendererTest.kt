@@ -11,7 +11,7 @@ class RestartNoticeRendererTest {
     private val renderer = RestartNoticeRenderer()
 
     @Test
-    fun `normal notice has neutral root and separator-only strikethrough`() {
+    fun `normal notice uses the Enthusia brand without legacy separators`() {
         val component = renderer.notice(
             RestartNotice(
                 type = "NETWORK",
@@ -26,7 +26,8 @@ class RestartNoticeRendererTest {
             .isNotEqualTo(TextDecoration.State.TRUE)
         val textNodes = effectiveTextNodes(component)
         val separators = textNodes.filter { it.component.content().startsWith("---") }
-        assertThat(separators).hasSize(2)
+        assertThat(separators).isEmpty()
+        assertThat(textNodes.joinToString("") { it.component.content() }).contains("✦ ENTHUSIA").doesNotContain("[Network]")
         assertThat(separators).allMatch(EffectiveTextNode::struckThrough)
         assertThat(textNodes.filterNot(separators::contains)).allMatch { !it.struckThrough }
         assertThat(textNodes.first { it.component.content().contains("Reason:") }.struckThrough).isFalse()
@@ -59,6 +60,23 @@ class RestartNoticeRendererTest {
         )
 
         assertThat(effectiveTextNodes(component)).allMatch { !it.struckThrough }
+    }
+
+    @Test
+    fun `network countdown shares the configured headline but never promises a hub transfer`() {
+        val cfg = com.badgersmc.queuerestart.velocity.application.ports.CountdownConfig(
+            listOf(5), "<gold>✦ ENTHUSIA <server> restarts in <bold><time></bold>.</gold>\nSending you to <hub>",
+            "", "<server> restart cancelled.", "RESTARTING NOW", "Sending you to <hub>",
+        )
+        val themed = RestartNoticeRenderer { cfg }
+        val notice = RestartNotice("NETWORK", "SCHEDULED RESTART", "", "Reconnect shortly.", "<red>Reason", true, "5 seconds")
+        fun text(c: Component) = effectiveTextNodes(c).joinToString("") { it.component.content() }
+        assertThat(text(themed.notice(notice))).contains("✦ ENTHUSIA Network restarts in 5 seconds.", "Reconnect shortly.", "<red>Reason")
+            .doesNotContain("Sending you", "[Network]")
+        assertThat(text(themed.notice(notice.copy(heading = "RESTART CANCELLED")))).isEqualTo("Network restart cancelled.")
+        val title = requireNotNull(themed.finalTitle())
+        assertThat(text(title.title())).isEqualTo("RESTARTING NOW")
+        assertThat(text(title.subtitle())).contains("reconnect").doesNotContain("Sending")
     }
 
     private fun effectiveTextNodes(root: Component): List<EffectiveTextNode> = buildList {

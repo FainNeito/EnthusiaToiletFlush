@@ -96,11 +96,11 @@ data class AccessMessagesConfig(
 ) {
     companion object {
         fun defaults() = AccessMessagesConfig(
-            backendRestarting = "<red><bold><server> is restarting</bold></red>\n<gray>Please try again shortly.</gray>",
-            backendRestricted = "<red><bold>Access denied</bold></red>\n<gray>You do not have permission to join <server>.</gray>",
-            backendWhitelisted = "<yellow><bold><server> is temporarily unavailable</bold></yellow>\n<gray>The server is currently whitelisted.</gray>",
-            drainDisconnect = "<red><bold><server> is restarting</bold></red>\n<gray>You were disconnected because a lobby transfer was not available.</gray>",
-            networkMaintenance = "<red><bold>Network restart in progress</bold></red>\n<gray>Please reconnect shortly.</gray>",
+            backendRestarting = "<#c0261d>✦</#c0261d> <#ffcf1f><bold>ENTHUSIA</bold></#ffcf1f> <#F2AAA2><bold><server> is restarting</bold></#F2AAA2>\n<#fff6e0>Please try again shortly.</#fff6e0>",
+            backendRestricted = "<#c0261d>✦</#c0261d> <#ffcf1f><bold>ENTHUSIA</bold></#ffcf1f> <#F2AAA2><bold>Access denied</bold></#F2AAA2>\n<#fff6e0>You do not have permission to join <server>.</#fff6e0>",
+            backendWhitelisted = "<#c0261d>✦</#c0261d> <#ffcf1f><bold>ENTHUSIA</bold></#ffcf1f> <#F2B66D><bold><server> is temporarily unavailable</bold></#F2B66D>\n<#fff6e0>The server is currently whitelisted.</#fff6e0>",
+            drainDisconnect = "<#c0261d>✦</#c0261d> <#ffcf1f><bold>ENTHUSIA</bold></#ffcf1f> <#F2AAA2><bold><server> is restarting</bold></#F2AAA2>\n<#fff6e0>You were disconnected because a lobby transfer was not available.</#fff6e0>",
+            networkMaintenance = "<#c0261d>✦</#c0261d> <#ffcf1f><bold>ENTHUSIA</bold></#ffcf1f> <#F2AAA2><bold>Network restart in progress</bold></#F2AAA2>\n<#fff6e0>Please reconnect shortly.</#fff6e0>",
         )
     }
 }

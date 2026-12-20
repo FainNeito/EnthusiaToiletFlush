@@ -6,7 +6,6 @@ import com.badgersmc.queuerestart.velocity.domain.plan.RestartPlan
 import com.badgersmc.queuerestart.velocity.domain.plan.RestartTimes
 import com.velocitypowered.api.command.SimpleCommand
 import net.kyori.adventure.text.Component
-import net.kyori.adventure.text.format.NamedTextColor
 import java.time.Duration
 import java.time.Instant
 
@@ -24,24 +23,21 @@ class LastRestartCommand(
                 .forEach { server -> add(server.value to service.lastCompletedServerRestart(server)) }
         }
         if (rows.all { it.second == null }) {
-            invocation.source().sendMessage(Component.text("No completed restarts have been recorded yet.", NamedTextColor.GRAY))
+            invocation.source().restartMessage(Component.text("No completed restarts have been recorded yet.", RestartTheme.cream))
             return
         }
 
-        invocation.source().sendMessage(divider())
-        invocation.source().sendMessage(Component.text("LAST RESTARTS", NamedTextColor.GOLD).decorate(net.kyori.adventure.text.format.TextDecoration.BOLD))
-        rows.forEach { (name, plan) -> invocation.source().sendMessage(row(name, plan, now)) }
-        invocation.source().sendMessage(divider())
+        invocation.source().restartMessage(Component.text("LAST RESTARTS", RestartTheme.gold).decorate(net.kyori.adventure.text.format.TextDecoration.BOLD))
+        rows.forEach { (name, plan) -> invocation.source().restartMessage(row(name, plan, now)) }
     }
 
     private fun row(name: String, plan: RestartPlan?, now: Instant): Component {
         val value = plan?.completedAt?.let { "${RestartTimes.format(Duration.between(it, now).coerceAtLeast(Duration.ZERO))} ago" }
             ?: "No recorded restart"
-        val color = if (plan == null) NamedTextColor.DARK_GRAY else NamedTextColor.YELLOW
-        return Component.text("• ", NamedTextColor.GOLD)
-            .append(Component.text("$name: ", NamedTextColor.GRAY))
+        val color = if (plan == null) RestartTheme.muted else RestartTheme.gold
+        return Component.text("• ", RestartTheme.gold)
+            .append(Component.text("$name: ", RestartTheme.cream))
             .append(Component.text(value, color))
     }
 
-    private fun divider(): Component = Component.text("--------------------------------------------------", NamedTextColor.DARK_GRAY)
 }

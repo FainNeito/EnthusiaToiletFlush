@@ -464,26 +464,21 @@ class NetworkRestartService(
 
     private fun notice(plan: RestartPlan, remaining: Long, urgent: Boolean): RestartNotice {
         val time = RestartTimes.format(Duration.ofSeconds(remaining))
-        return when (plan.type) {
-            PlanType.PROXY -> if (urgent) {
-                RestartNotice("NETWORK", "NETWORK RESTART", "Disconnecting everyone in $time...", "", plan.reason, true)
-            } else {
-                RestartNotice("NETWORK", "NETWORK RESTART", "The network proxy will restart in $time.", "All players will be fully disconnected.", plan.reason)
-            }
-            PlanType.NETWORK -> if (urgent) {
-                RestartNotice("NETWORK", "FULL NETWORK RESTART", "Full network restart in $time...", "", plan.reason, true)
-            } else {
-                RestartNotice("NETWORK", "FULL NETWORK RESTART", "The entire network will restart in $time.", "Servers may be temporarily unavailable.", plan.reason)
-            }
-            PlanType.SERVER -> RestartNotice(
-                "SERVER",
-                "SCHEDULED RESTART",
-                "${plan.targets.single().value} restarts in $time.",
-                "Players will be moved to the hub.",
-                plan.reason,
-                urgent,
-            )
+        val subject = when (plan.type) {
+            PlanType.PROXY -> "Network proxy"
+            PlanType.NETWORK -> "Network"
+            PlanType.SERVER -> plan.targets.single().value
         }
+        return RestartNotice(
+            type = if (plan.type == PlanType.SERVER) "SERVER" else "NETWORK",
+            heading = "SCHEDULED RESTART",
+            detail = "$subject restarts in $time.",
+            warning = "You’ll be disconnected. Please reconnect shortly.",
+            reason = plan.reason,
+            urgent = urgent,
+            countdownTime = time,
+            subject = subject,
+        )
     }
 
     @Synchronized
@@ -843,7 +838,11 @@ class NetworkRestartService(
             "RESTART CANCELLED",
             "The scheduled ${plan.type.name.lowercase()} restart was cancelled.",
             "",
-            "",
+            subject = when (plan.type) {
+                PlanType.SERVER -> plan.targets.single().value
+                PlanType.NETWORK -> "Network"
+                PlanType.PROXY -> "Network proxy"
+            },
         ),
     )
 
