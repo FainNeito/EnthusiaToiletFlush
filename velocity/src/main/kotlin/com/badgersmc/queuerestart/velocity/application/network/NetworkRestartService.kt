@@ -473,7 +473,7 @@ class NetworkRestartService(
             type = if (plan.type == PlanType.SERVER) "SERVER" else "NETWORK",
             heading = "SCHEDULED RESTART",
             detail = "$subject restarts in $time.",
-            warning = "You’ll be disconnected. Please reconnect shortly.",
+            warning = "",
             reason = plan.reason,
             urgent = urgent,
             countdownTime = time,

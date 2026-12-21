@@ -31,6 +31,29 @@ class NetworkRestartServiceTest {
     private val smp = ServerId("SMP")
 
     @Test
+    fun `network and proxy reminders reserve reconnect instructions for disconnection`() {
+        for (type in listOf(PlanType.NETWORK, PlanType.PROXY)) {
+            val control = FakeControl()
+            val service = service(control)
+            val now = Instant.now()
+            val targets = if (type == PlanType.NETWORK) setOf(hub, smp) else emptySet()
+            service.createManual(type, targets, now.plusSeconds(7200), now, "Maintenance", "console", false)
+
+            for (elapsed in listOf(0L, 3600L, 7195L, 7199L)) service.tick(now.plusSeconds(elapsed))
+
+            assertThat(control.broadcasts.map { it.countdownTime })
+                .containsExactly("2 hours", "1 hour", "5 seconds", "1 second")
+            assertThat(control.broadcasts).allSatisfy {
+                assertThat(it.warning).isEmpty()
+                assertThat(it.reason).isEqualTo("Maintenance")
+            }
+            assertThat(control.disconnects).isZero()
+            service.tick(now.plusSeconds(7200))
+            assertThat(control.disconnectMessage?.warning).isEqualTo("Please reconnect shortly.")
+        }
+    }
+
+    @Test
     fun `initial proxy warning does not repeat its matching threshold`() {
         val control = FakeControl()
         val service = service(control)
@@ -513,10 +536,15 @@ class NetworkRestartServiceTest {
         val broadcasts = mutableListOf<RestartNotice>()
         var maintenanceEnables = 0
         var maintenanceDisables = 0
+        var disconnectMessage: RestartNotice? = null
         var disconnects = 0
         var transfers = 0
         override fun broadcast(notice: RestartNotice) { broadcasts += notice }
-        override fun disconnectAll(notice: RestartNotice) { disconnects++; events += "disconnect" }
+        override fun disconnectAll(notice: RestartNotice) {
+            disconnectMessage = notice
+            disconnects++
+            events += "disconnect"
+        }
         override fun transferAll(from: ServerId, destinations: List<ServerId>): CompletionStage<TransferSummary> {
             transfers++
             return CompletableFuture.completedFuture(TransferSummary(0, 0, 0))
