@@ -9,7 +9,6 @@ import com.velocitypowered.api.proxy.ProxyServer
 import com.velocitypowered.api.proxy.server.RegisteredServer
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.event.ClickEvent
-import net.kyori.adventure.text.format.NamedTextColor
 
 class RestrictedServerCommand(
     private val proxy: ProxyServer,
@@ -18,7 +17,7 @@ class RestrictedServerCommand(
     override fun execute(invocation: SimpleCommand.Invocation) {
         val player = invocation.source() as? Player
         if (player == null) {
-            invocation.source().sendMessage(Component.text("This command is player-only.", NamedTextColor.RED))
+            invocation.source().restartMessage(Component.text("This command is player-only.", RestartTheme.error))
             return
         }
 
@@ -31,7 +30,7 @@ class RestrictedServerCommand(
         val target = visibleServers(player)
             .firstOrNull { it.serverInfo.name.equals(args[0], ignoreCase = true) }
         if (target == null) {
-            player.sendMessage(Component.text("Unknown server.", NamedTextColor.RED))
+            player.restartMessage(Component.text("Unknown server.", RestartTheme.error))
             return
         }
         player.createConnectionRequest(target).fireAndForget()
@@ -60,20 +59,20 @@ class RestrictedServerCommand(
 
     private fun showServers(player: Player) {
         val current = player.currentServer.map { it.serverInfo.name }.orElse("unknown")
-        player.sendMessage(
-            Component.text("Current server: ", NamedTextColor.GRAY)
-                .append(Component.text(current, NamedTextColor.YELLOW)),
+        player.restartMessage(
+            Component.text("Current server: ", RestartTheme.cream)
+                .append(Component.text(current, RestartTheme.gold)),
         )
         val visible = visibleServers(player).sortedBy { it.serverInfo.name.lowercase() }
-        var line = Component.text("Servers: ", NamedTextColor.GRAY)
+        var line = Component.text("Servers: ", RestartTheme.cream)
         visible.forEachIndexed { index, server ->
-            if (index > 0) line = line.append(Component.text(", ", NamedTextColor.DARK_GRAY))
+            if (index > 0) line = line.append(Component.text(", ", RestartTheme.muted))
             val name = server.serverInfo.name
             line = line.append(
-                Component.text(name, NamedTextColor.AQUA)
+                Component.text(name, RestartTheme.gold)
                     .clickEvent(ClickEvent.runCommand("/server $name")),
             )
         }
-        player.sendMessage(line)
+        player.restartMessage(line)
     }
 }

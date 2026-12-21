@@ -46,20 +46,20 @@ restricted-backends: {}
 
 access-messages:
   backend-restarting: |-
-    <red><bold><server> is restarting</bold></red>
-    <gray>The restart begins after the transfer queue finishes. Please try again shortly.</gray>
+    <#c0261d>✦</#c0261d> <#ffcf1f><bold>ENTHUSIA</bold></#ffcf1f> <#F2AAA2><bold><server> is restarting</bold></#F2AAA2>
+    <#fff6e0>The restart begins after the transfer queue finishes. Please try again shortly.</#fff6e0>
   backend-restricted: |-
-    <red><bold>Access denied</bold></red>
-    <gray>You do not have permission to join <server>.</gray>
+    <#c0261d>✦</#c0261d> <#ffcf1f><bold>ENTHUSIA</bold></#ffcf1f> <#F2AAA2><bold>Access denied</bold></#F2AAA2>
+    <#fff6e0>You do not have permission to join <server>.</#fff6e0>
   backend-whitelisted: |-
-    <yellow><bold><server> is temporarily unavailable</bold></yellow>
-    <gray>The server is currently whitelisted. Please try again later.</gray>
+    <#c0261d>✦</#c0261d> <#ffcf1f><bold>ENTHUSIA</bold></#ffcf1f> <#F2B66D><bold><server> is temporarily unavailable</bold></#F2B66D>
+    <#fff6e0>The server is currently whitelisted. Please try again later.</#fff6e0>
   drain-disconnect: |-
-    <red><bold><server> is restarting</bold></red>
-    <gray>We could not move you to a lobby, so you were safely disconnected.</gray>
+    <#c0261d>✦</#c0261d> <#ffcf1f><bold>ENTHUSIA</bold></#ffcf1f> <#F2AAA2><bold><server> is restarting</bold></#F2AAA2>
+    <#fff6e0>We could not move you to a lobby, so you were safely disconnected.</#fff6e0>
   network-maintenance: |-
-    <red><bold>Network restart in progress</bold></red>
-    <gray>Please reconnect shortly.</gray>
+    <#c0261d>✦</#c0261d> <#ffcf1f><bold>ENTHUSIA</bold></#ffcf1f> <#F2AAA2><bold>Network restart in progress</bold></#F2AAA2>
+    <#fff6e0>Please reconnect shortly.</#fff6e0>
 
 sounds:
   10m: { key: minecraft:entity.player.levelup, volume: 0.55, pitch: 1.00 }

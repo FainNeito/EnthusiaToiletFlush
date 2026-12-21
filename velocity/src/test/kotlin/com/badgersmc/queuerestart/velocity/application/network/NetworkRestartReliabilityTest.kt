@@ -244,6 +244,32 @@ class NetworkRestartReliabilityTest {
         assertThat(ownerCalls).containsExactly(smp to false)
     }
 
+    @Test
+    fun `every network and proxy warning has exactly one chime including arbitrary starts`() {
+        val marks = listOf(7207L, 7200L, 3600L, 1800L, 900L, 600L, 300L, 60L, 30L, 10L, 5L, 4L, 3L, 2L, 1L)
+        val sounds = mapOf("tick" to tick, "1m" to oneMinute, "t0" to t0)
+        for (type in listOf(PlanType.NETWORK, PlanType.PROXY)) {
+            val control = FakeControl()
+            val start = Instant.now()
+            val end = start.plusSeconds(marks.first())
+            val service = service(control = control, soundResolver = {
+                com.badgersmc.queuerestart.velocity.application.schedule.CountdownSoundPolicy.resolve(sounds, it)
+            })
+            val targets = if (type == PlanType.NETWORK) setOf(hub, smp) else emptySet()
+            service.createManual(type, targets, end, start, "", "console", false)
+            marks.forEachIndexed { index, seconds ->
+                repeat(2) { service.tick(end.minusSeconds(seconds)) }
+                assertThat(control.broadcasts).hasSize(index + 1)
+                assertThat(control.broadcasts.last().countdownTime).isNotBlank()
+                assertThat(control.sounds).hasSize(index + 1)
+                assertThat(control.sounds.last()).isEqualTo(if (seconds == 60L) oneMinute else tick)
+            }
+            service.tick(end)
+            assertThat(control.sounds).hasSize(marks.size + 1)
+            assertThat(control.sounds.last()).isEqualTo(t0)
+        }
+    }
+
     private fun service(
         control: FakeControl = FakeControl(),
         store: RestartPlanStore = MemoryStore(),
@@ -263,7 +289,7 @@ class NetworkRestartReliabilityTest {
             proxyServerId = "proxy1234",
             members = listOf(hub, smp),
             hubServers = listOf(hub),
-            announcementPointsSeconds = listOf(60, 30, 10),
+            announcementPointsSeconds = listOf(7200, 3600, 1800, 900, 600, 300, 60, 30, 10),
             finalCountdownSeconds = 5,
             backendHeadStartSeconds = 0,
         )

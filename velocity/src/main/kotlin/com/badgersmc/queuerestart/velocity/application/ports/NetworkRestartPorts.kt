@@ -37,6 +37,8 @@ data class RestartNotice(
     val warning: String,
     val reason: String = "",
     val urgent: Boolean = false,
+    val countdownTime: String? = null,
+    val subject: String = "Network",
 )
 
 data class TransferSummary(val transferred: Int, val disconnected: Int, val failed: Int)

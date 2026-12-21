@@ -1,66 +1,43 @@
 package com.badgersmc.queuerestart.velocity.infrastructure.velocity
 
+import com.badgersmc.queuerestart.velocity.application.ports.CountdownConfig
 import com.badgersmc.queuerestart.velocity.application.ports.RestartNotice
+import com.badgersmc.queuerestart.velocity.infrastructure.audience.MiniMessageRenderer
 import net.kyori.adventure.text.Component
-import net.kyori.adventure.text.format.NamedTextColor
-import net.kyori.adventure.text.format.TextDecoration
+import net.kyori.adventure.title.Title
+import java.time.Duration
 
-/** Builds neutral-root restart notices so separator decoration cannot leak. */
-class RestartNoticeRenderer {
+class RestartNoticeRenderer(private val countdown: () -> CountdownConfig? = { null }) {
+    private val renderer = MiniMessageRenderer()
+    private val brand = "<#c0261d>✦</#c0261d> <#ffcf1f><bold>ENTHUSIA</bold></#ffcf1f> "
+    private val reconnect = "<#fff6e0>Please reconnect shortly.</#fff6e0>"
+
     fun notice(notice: RestartNotice): Component {
-        if (notice.urgent) {
-            var urgent = Component.empty()
-                .append(prefix(notice))
-                .append(Component.text(notice.detail, NamedTextColor.RED, TextDecoration.BOLD))
-            if (notice.reason.isNotBlank()) {
-                urgent = urgent.append(Component.text(" (${notice.reason})", NamedTextColor.YELLOW))
-            }
-            return urgent
+        val cfg = countdown()
+        val fields = mapOf(
+            "server" to notice.subject, "time" to notice.countdownTime.orEmpty(),
+            "detail" to notice.detail, "warning" to notice.warning, "reason" to notice.reason,
+        )
+        if (notice.heading == "RESTART CANCELLED") {
+            return renderer.render(cfg?.cancelMessage ?: "$brand<#fff6e0><server> restart cancelled.</#fff6e0>", fields)
         }
-
-        var output = Component.empty()
-            .append(separator())
-            .append(Component.newline())
-            .append(prefix(notice))
-            .append(Component.text(notice.heading, NamedTextColor.GOLD, TextDecoration.BOLD))
-            .append(Component.newline())
-            .append(prefix(notice))
-            .append(Component.text(notice.detail, NamedTextColor.GRAY))
-            .append(Component.newline())
-            .append(prefix(notice))
-            .append(Component.text(notice.warning, NamedTextColor.GRAY))
-        if (notice.reason.isNotBlank()) {
-            output = output
-                .append(Component.newline())
-                .append(prefix(notice))
-                .append(Component.text("Reason: ${notice.reason}", NamedTextColor.YELLOW))
-        }
-        return output.append(Component.newline()).append(separator())
+        // Only reuse the SMP headline. A network outage cannot promise a transfer to Hub.
+        val headline = cfg?.message?.lineSequence()?.firstOrNull()
+            ?.takeIf { notice.countdownTime != null && "<time>" in it && "<server>" in it && "<hub>" !in it }
+            ?: "$brand<#fff6e0><detail></#fff6e0>"
+        val warning = if (notice.warning.isBlank()) "" else "\n<#fff6e0><warning></#fff6e0>"
+        val reason = if (notice.reason.isBlank()) "" else "\n<#ffcf1f>Reason: <reason></#ffcf1f>"
+        return renderer.render(headline + warning + reason, fields)
     }
 
-    fun disconnect(notice: RestartNotice): Component {
-        var output = Component.empty()
-            .append(Component.text(notice.heading, NamedTextColor.RED))
-            .append(Component.newline())
-            .append(Component.text(notice.detail, NamedTextColor.GRAY))
-            .append(Component.newline())
-            .append(Component.text(notice.warning, NamedTextColor.GRAY))
-        if (notice.reason.isNotBlank()) {
-            output = output
-                .append(Component.newline())
-                .append(Component.text("Reason: ${notice.reason}", NamedTextColor.YELLOW))
-        }
-        return output
+    fun finalTitle(): Title? {
+        val title = countdown()?.titleT0?.takeIf { it.isNotBlank() } ?: return null
+        return Title.title(
+            renderer.render(title, mapOf("server" to "Network")),
+            renderer.render(reconnect, emptyMap()),
+            Title.Times.times(Duration.ZERO, Duration.ofSeconds(3), Duration.ofMillis(500)),
+        )
     }
 
-    private fun separator(): Component = Component.text(
-        "--------------------------------------------------",
-        NamedTextColor.DARK_GRAY,
-        TextDecoration.STRIKETHROUGH,
-    )
-
-    private fun prefix(notice: RestartNotice): Component = Component.text(
-        if (notice.type == "SERVER") "[Server] " else "[Network] ",
-        NamedTextColor.GOLD,
-    )
+    fun disconnect(message: RestartNotice): Component = notice(message)
 }

@@ -6,8 +6,6 @@ import com.badgersmc.queuerestart.velocity.domain.id.PlayerId
 import com.badgersmc.queuerestart.velocity.domain.id.ServerId
 import com.velocitypowered.api.proxy.Player
 import com.velocitypowered.api.proxy.ProxyServer
-import net.kyori.adventure.key.Key
-import net.kyori.adventure.sound.Sound
 import net.kyori.adventure.title.Title
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
@@ -64,18 +62,7 @@ class AdventureAudienceAdapter(
     }
 
     override fun playSound(target: ServerId, cue: SoundCue) {
-        val sound = Sound.sound(
-            Key.key(cue.key),
-            Sound.Source.MASTER,
-            cue.volume,
-            cue.pitch,
-        )
-        val players = playersOn(target).toList()
-        players.forEach { it.playSound(sound, Sound.Emitter.self()) }
-        logger.info(
-            "queue-restart: dispatched sound key={} vol={} pitch={} to {} player(s) on {}",
-            cue.key, cue.volume, cue.pitch, players.size, target.value,
-        )
+        CountdownSounds.play(playersOn(target).toList(), cue, target.value)
     }
 
     private fun awaitPlayerGone(playerId: PlayerId, attempt: Int): CompletionStage<Boolean> {
@@ -94,7 +81,7 @@ class AdventureAudienceAdapter(
 
     private fun playersOn(target: ServerId): Sequence<Player> =
         proxyServer.allPlayers.asSequence()
-            .filter { p -> p.currentServer.map { it.serverInfo.name == target.value }.orElse(false) }
+            .filter { p -> p.currentServer.map { it.serverInfo.name.equals(target.value, ignoreCase = true) }.orElse(false) }
 
     companion object {
         private const val DISCONNECT_SETTLE_POLL_MILLIS = 50L

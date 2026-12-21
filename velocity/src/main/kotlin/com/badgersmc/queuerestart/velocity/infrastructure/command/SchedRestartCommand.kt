@@ -15,7 +15,6 @@ import com.velocitypowered.api.command.BrigadierCommand
 import com.velocitypowered.api.command.CommandSource
 import com.velocitypowered.api.proxy.Player
 import net.kyori.adventure.text.Component
-import net.kyori.adventure.text.format.NamedTextColor
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
@@ -84,7 +83,7 @@ class SchedRestartCommand(
                     .executes { ctx ->
                         val target = resolveTarget(ctx, explicit = null) ?: return@executes 0
                         if (network?.cancel(target) == true) {
-                            send(ctx, "<green>Cancelled restart for <white>${target.value}<green>.")
+                            send(ctx, "<#b6d7a8>Cancelled restart for <#fff6e0>${target.value}<#b6d7a8>.")
                             return@executes 1
                         }
                         renderResult(ctx, handler.cancel(target))
@@ -103,13 +102,13 @@ class SchedRestartCommand(
                             .executes { ctx ->
                                 val requested = StringArgumentType.getString(ctx, "server")
                                 if (network?.cancel(requested) == true) {
-                                    send(ctx, "<green>Cancelled restart plan <white>#$requested<green>.")
+                                    send(ctx, "<#b6d7a8>Cancelled restart plan <#fff6e0>#$requested<#b6d7a8>.")
                                     return@executes 1
                                 }
                                 val target = resolveTarget(ctx, explicit = requested)
                                     ?: return@executes 0
                                 if (network?.cancel(target) == true) {
-                                    send(ctx, "<green>Cancelled restart for <white>${target.value}<green>.")
+                                    send(ctx, "<#b6d7a8>Cancelled restart for <#fff6e0>${target.value}<#b6d7a8>.")
                                     return@executes 1
                                 }
                                 renderResult(ctx, handler.cancel(target))
@@ -212,7 +211,7 @@ class SchedRestartCommand(
 
     private fun schedule(ctx: CommandContext<CommandSource>, type: PlanType, targets: Set<ServerId>, raw: String, silent: Boolean, reason: String): Int {
         if (!ctx.source.hasPermission(PERMISSION)) return 0
-        val duration = try { RestartTimes.parseDuration(raw) } catch (error: IllegalArgumentException) { send(ctx, "<red>${error.message}"); return 0 }
+        val duration = try { RestartTimes.parseDuration(raw) } catch (error: IllegalArgumentException) { send(ctx, "<#f2aaa2>${error.message}"); return 0 }
         val now = Instant.now()
         return create(ctx, type, targets, now.plus(duration), now, silent, reason)
     }
@@ -220,7 +219,7 @@ class SchedRestartCommand(
     private fun atSchedule(ctx: CommandContext<CommandSource>, type: PlanType, serverArgument: String?, raw: String, silent: Boolean, reason: String): Int {
         if (!ctx.source.hasPermission(PERMISSION)) return 0
         val cfg = config?.invoke() ?: return 0
-        val execution = try { RestartTimes.nextClock(raw, ZoneId.of(cfg.networkRestart.timezone), Instant.now()) } catch (error: IllegalArgumentException) { send(ctx, "<red>${error.message}"); return 0 }
+        val execution = try { RestartTimes.nextClock(raw, ZoneId.of(cfg.networkRestart.timezone), Instant.now()) } catch (error: IllegalArgumentException) { send(ctx, "<#f2aaa2>${error.message}"); return 0 }
         val warning = maxOf(Instant.now(), execution.minusSeconds(cfg.networkRestart.announcementPointsSeconds.maxOrNull() ?: 7200))
         val targets = serverArgument?.let { setOf(ServerId(StringArgumentType.getString(ctx, it))) }.orEmpty()
         return create(ctx, type, targets, execution, warning, silent, reason)
@@ -231,20 +230,20 @@ class SchedRestartCommand(
         return try {
             val resolved = if (type == PlanType.NETWORK) config?.invoke()?.networkRestart?.members?.toSet().orEmpty() else targets
             val plan = service.createManual(type, resolved, execution, warning, reason, ctx.source.toString(), silent)
-            send(ctx, "<green>Scheduled <white>${type.name.lowercase()}<green> restart <white>#${plan.id.toString().take(8)}<green>.")
+            send(ctx, "<#b6d7a8>Scheduled <#fff6e0>${type.name.lowercase()}<#b6d7a8> restart <#fff6e0>#${plan.id.toString().take(8)}<#b6d7a8>.")
             1
         } catch (error: IllegalArgumentException) {
-            send(ctx, "<red>${error.message}")
+            send(ctx, "<#f2aaa2>${error.message}")
             0
         }
     }
 
     private fun cancelNetwork(ctx: CommandContext<CommandSource>, type: PlanType): Int {
         if (network?.cancel(type) != true) {
-            send(ctx, "<red>No active ${type.name.lowercase()} restart plan was found.")
+            send(ctx, "<#f2aaa2>No active ${type.name.lowercase()} restart plan was found.")
             return 0
         }
-        send(ctx, "<green>Cancelled active ${type.name.lowercase()} restart plan.")
+        send(ctx, "<#b6d7a8>Cancelled active ${type.name.lowercase()} restart plan.")
         return 1
     }
 
@@ -281,9 +280,9 @@ class SchedRestartCommand(
                 // messages. Rendering it through MiniMessage would
                 // interpret embedded <click>/<run_command> tags.
                 // Render as plain text + the prefix label.
-                ctx.source.sendMessage(
-                    Component.text("Rejected: ", NamedTextColor.RED)
-                        .append(Component.text(result.reason, NamedTextColor.WHITE)),
+                ctx.source.restartMessage(
+                    Component.text("Rejected: ", RestartTheme.error)
+                        .append(Component.text(result.reason, RestartTheme.cream)),
                 )
             }
             is SchedCommandResult.Status -> renderStatus(ctx, result)
@@ -296,15 +295,15 @@ class SchedRestartCommand(
             send(ctx, "&7No coordinators armed.")
             return
         }
-        ctx.source.sendMessage(
-            Component.text("Coordinator states:", NamedTextColor.GRAY),
+        ctx.source.restartMessage(
+            Component.text("Coordinator states:", RestartTheme.cream),
         )
         status.states.forEach { (server, state) ->
-            ctx.source.sendMessage(
-                Component.text(" • ", NamedTextColor.DARK_GRAY)
-                    .append(Component.text(server.value, NamedTextColor.WHITE))
-                    .append(Component.text(" → ", NamedTextColor.DARK_GRAY))
-                    .append(Component.text(state.name, NamedTextColor.AQUA)),
+            ctx.source.restartMessage(
+                Component.text(" • ", RestartTheme.muted)
+                    .append(Component.text(server.value, RestartTheme.cream))
+                    .append(Component.text(" → ", RestartTheme.muted))
+                    .append(Component.text(state.name, RestartTheme.gold)),
             )
         }
     }
@@ -312,10 +311,10 @@ class SchedRestartCommand(
     private fun send(ctx: CommandContext<CommandSource>, legacy: String) {
         // Legacy &-codes → MiniMessage-compatible Adventure components.
         val component = legacy
-            .replace("&a", "<green>")
-            .replace("&c", "<red>")
-            .replace("&f", "<white>")
-            .replace("&7", "<gray>")
-        ctx.source.sendRichMessage(component)
+            .replace("&a", "<#b6d7a8>")
+            .replace("&c", "<#f2aaa2>")
+            .replace("&f", "<#fff6e0>")
+            .replace("&7", "<#fff6e0>")
+        ctx.source.restartRichMessage(component)
     }
 }

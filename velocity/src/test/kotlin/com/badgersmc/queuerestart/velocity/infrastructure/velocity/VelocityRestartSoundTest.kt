@@ -36,7 +36,19 @@ class VelocityRestartSoundTest {
         hub.assertHeard(cue)
     }
 
-    private class Listener(server: String) {
+    @Test
+    fun `a departing listener cannot block later recipients or a mixed case backend name`() {
+        val departed = Listener("SMP", true)
+        val remaining = Listener("smp")
+        val audience = proxy(departed.player, remaining.player)
+        VelocityNetworkControl(audience).playSound(cue)
+        remaining.assertHeard(cue)
+        remaining.sounds.clear()
+        AdventureAudienceAdapter(audience).playSound(ServerId("SMP"), cue)
+        remaining.assertHeard(cue)
+    }
+
+    private class Listener(server: String, private val departed: Boolean = false) {
         val sounds = mutableListOf<Sound>()
         private val connection = stub<ServerConnection> { method, _ ->
             check(method == "getServerInfo")
@@ -47,6 +59,7 @@ class VelocityRestartSoundTest {
                 "getCurrentServer" -> Optional.of(connection)
                 "playSound" -> {
                     // The real Velocity one-argument overload silently discards the sound.
+                    check(!departed) { "player disconnected" }
                     if (args.size == 2) {
                         assertSame(Sound.Emitter.self(), args[1])
                         sounds += args[0] as Sound
