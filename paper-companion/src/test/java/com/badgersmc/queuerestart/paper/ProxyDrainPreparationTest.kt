@@ -12,6 +12,10 @@ import org.bukkit.scheduler.BukkitScheduler
 import org.bukkit.scheduler.BukkitTask
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Test
+import org.mockito.Mockito.never
+import org.mockito.Mockito.verify
+import com.badgersmc.queuerestart.common.protocol.TransferPermit
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -26,7 +30,7 @@ import java.util.logging.Logger
 class ProxyDrainPreparationTest {
     @ParameterizedTest
     @ValueSource(booleans = [true, false])
-    fun `backend acknowledges only observed disable and restores its own suspension`(disableSucceeds: Boolean) {
+    fun `combat preparation never disables or reloads plugins`(enabled: Boolean) {
         val owner = mock(Plugin::class.java)
         val combatLog = mock(Plugin::class.java)
         val server = mock(Server::class.java)
@@ -38,9 +42,7 @@ class ProxyDrainPreparationTest {
         val codec = AuthenticatedMessageCodec(secret, nowSeconds = { 1000 })
         val peer = AuthenticatedMessageCodec(secret, nowSeconds = { 1000 })
         val request = PrepareDrainMessage(UUID.randomUUID(), 150)
-        var enabled = true
         var reply: PrepareDrainResultMessage? = null
-        lateinit var restore: Runnable
         `when`(owner.server).thenReturn(server)
         `when`(owner.logger).thenReturn(Logger.getAnonymousLogger())
         `when`(server.scheduler).thenReturn(scheduler)
@@ -52,15 +54,8 @@ class ProxyDrainPreparationTest {
             it.getArgument<Runnable>(1).run()
             task
         }
-        `when`(scheduler.runTaskLater(eq(owner), any(Runnable::class.java), eq(3000L))).thenAnswer {
-            restore = it.getArgument(1)
-            task
-        }
-        doAnswer { enabled = !disableSucceeds; null }.`when`(manager).disablePlugin(combatLog)
-        doAnswer { enabled = true; null }.`when`(manager).enablePlugin(combatLog)
         doAnswer {
             reply = peer.decode(it.getArgument(2), ControlDirection.BACKEND_TO_PROXY, "smp") as PrepareDrainResultMessage
-            if (reply!!.ready) assertFalse(enabled)
             null
         }.`when`(carrier).sendPluginMessage(eq(owner), eq(ProxyMessageListener.CHANNEL), any(ByteArray::class.java))
         val listener = ProxyMessageListener(owner, "smp", RestartExecutor(object : ServerControl {
@@ -68,8 +63,54 @@ class ProxyDrainPreparationTest {
         }), codec)
         listener.onPluginMessageReceived(ProxyMessageListener.CHANNEL, carrier,
             peer.encode(request, ControlDirection.PROXY_TO_BACKEND, "smp"))
-        assertEquals(PrepareDrainResultMessage(request.requestId, disableSucceeds), reply)
-        restore.run()
-        assertTrue(enabled)
+        val available = runCatching {
+            combatLog.javaClass.classLoader.loadClass("com.github.sirblobman.combatlogx.api.event.PlayerPunishEvent")
+        }.isSuccess && enabled
+        if (enabled && java.lang.Boolean.getBoolean("expectCombatApi")) assertTrue(available)
+        assertEquals(PrepareDrainResultMessage(request.requestId, available, scoped = available), reply)
+        if (available) {
+            val id = UUID.randomUUID()
+            `when`(carrier.uniqueId).thenReturn(id)
+            `when`(server.getPlayer(id)).thenReturn(carrier)
+            val permit = TransferPermit(UUID.randomUUID(), id)
+            listener.onPluginMessageReceived(ProxyMessageListener.CHANNEL, carrier,
+                peer.encode(permit, ControlDirection.PROXY_TO_BACKEND, "smp"))
+            assertEquals(PrepareDrainResultMessage(permit.requestId, true), reply)
+            val eventClass = Class.forName("com.github.sirblobman.combatlogx.api.event.PlayerPunishEvent")
+            val reason = Class.forName("com.github.sirblobman.combatlogx.api.object.UntagReason")
+                .enumConstants.first { (it as Enum<*>).name == "QUIT" }
+            val executor = org.mockito.Mockito.mockingDetails(manager).invocations
+                .single { it.method.name == "registerEvent" }.arguments[3] as org.bukkit.plugin.EventExecutor
+            for (first in listOf(true, false)) {
+                val event = eventClass.constructors.single().newInstance(carrier, reason, emptyList<Any>())
+                executor.execute(mock(org.bukkit.event.Listener::class.java), event as org.bukkit.event.Event)
+                assertEquals(first, (event as org.bukkit.event.Cancellable).isCancelled)
+            }
+        }
+        verify(manager, never()).disablePlugin(combatLog)
+        verify(manager, never()).enablePlugin(combatLog)
+    }
+
+    @Test
+    fun `only one quit on the intended connection during the lease is exempt`() {
+        var now = 0L
+        val guard = TransferPermits { now }
+        val player = mock(Player::class.java)
+        val other = mock(Player::class.java)
+        val id = UUID.randomUUID()
+        `when`(player.uniqueId).thenReturn(id)
+        `when`(other.uniqueId).thenReturn(id)
+        val frame = TransferPermit(UUID.randomUUID(), id)
+        guard.grant(player, frame)
+        assertFalse(guard.consume(other, "QUIT"))
+        assertFalse(guard.consume(player, "KICK"))
+        assertTrue(guard.consume(player, "QUIT"))
+        assertFalse(guard.consume(player, "QUIT"))
+        guard.grant(player, frame)
+        guard.revoke(frame)
+        assertFalse(guard.consume(player, "QUIT"))
+        guard.grant(player, frame)
+        now = 10_000_000_000L
+        assertFalse(guard.consume(player, "QUIT"))
     }
 }

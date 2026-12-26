@@ -56,9 +56,14 @@ class RestartOrchestrator(
     private val options: BackendRestartOptions = BackendRestartOptions(),
     private val companionIdentity: (ServerId) -> UUID? = { null },
     private val prepareDrain: (ServerId, Int) -> CompletableFuture<Boolean>,
+    private val prepareTransfer: (ServerId, PlayerId, UUID) -> CompletableFuture<Boolean> =
+        { _, _, _ -> CompletableFuture.completedFuture(true) },
+    private val revokeTransfer: (ServerId, PlayerId, UUID) -> Unit = { _, _, _ -> },
     private val onDrainAborted: (ServerId, String) -> Unit = { _, _ -> },
     private val onRestartDispatchCommitted: (ServerId, UUID, Instant) -> Boolean = { _, _, _ -> true },
 ) {
+
+    private data class Permit(val id: UUID, val ready: CompletableFuture<Boolean>, val requested: Instant)
 
     private data class TargetState(
         var countdownStartedAt: Instant? = null,
@@ -67,6 +72,8 @@ class RestartOrchestrator(
         var nextBatchAt: Instant? = null,
         var preparation: CompletableFuture<Boolean>? = null,
         var titleShownAt: Instant? = null,
+        val inFlight: MutableMap<PlayerId, UUID> = mutableMapOf(),
+        val permits: MutableMap<PlayerId, Permit> = mutableMapOf(),
         val transferResults: MutableMap<PlayerId, CompletableFuture<Boolean>> = mutableMapOf(),
         var restartDeliveryId: UUID? = null,
         var preparedBaselineBootId: UUID? = null,
@@ -136,7 +143,7 @@ class RestartOrchestrator(
             audience.broadcast(target, cfg.countdown.cancelMessage, mapOf("server" to target.value))
         }
         options.clear(target)
-        state.remove(target)
+        discardState(target)
         // The backend is not armed before T-0. A cancellable plan therefore
         // has no shutdown task to revoke; clearing an unpublished local arm is
         // sufficient and avoids cancel/restart transport reordering races.
@@ -233,12 +240,12 @@ class RestartOrchestrator(
         if (preparation != null) {
             if (!preparation.isDone) {
                 if (!now.isBefore(titleAt.plusSeconds(5))) {
-                    abortDrain(target, "timed out confirming CombatLogX was disabled")
+                    abortDrain(target, "timed out confirming transfer protection was ready")
                 }
                 return
             }
             if (!preparation.getNow(false)) {
-                abortDrain(target, "the backend did not confirm CombatLogX was disabled")
+                abortDrain(target, "the backend did not confirm transfer protection was ready")
                 return
             }
         }
@@ -250,14 +257,27 @@ class RestartOrchestrator(
             abortDrain(target, "the authenticated backend changed during drain")
             return
         }
+        // Once offline departure has been confirmed, a reconnect on HUB must not
+        // resurrect the failed transfer. The independent source check still applies.
+        val source = proxy.playersOn(target)
+        for ((pid, result) in s.transferResults) {
+            if (!result.isDone) continue
+            val request = s.inFlight.remove(pid)
+            if (!result.getNow(false)) {
+                if (request != null) revokeTransfer(target, pid, request)
+                if (!proxy.isOnline(pid) && pid !in source) {
+                    s.transferResults[pid] = CompletableFuture.completedFuture(true)
+                }
+            }
+        }
         // Do not move another batch after an earlier request has already failed.
-        if (!timedOut && !s.hasRejectedTransfer()) dispatchDueBatches(target, cfg, s, now)
+        if (!timedOut && !s.hasRejectedTransfer(target)) dispatchDueBatches(target, cfg, s, now)
 
         val remaining = proxy.playersOn(target)
         // Read completion before success: a future that resolves during the scan
         // will be revisited next tick, never mistaken for an acknowledgement.
-        val transfersComplete = s.transferResults.values.all { it.isDone }
-        if (s.hasRejectedTransfer()) {
+        val transfersComplete = s.permits.isEmpty() && s.transferResults.values.all { it.isDone }
+        if (s.hasRejectedTransfer(target)) {
             val elapsed = Duration.between(started, now).toMillis().coerceAtLeast(0)
             abortDrain(target, "a hub transfer failed (attempts: ${s.transferResults.size}, drain elapsed: ${elapsed}ms)")
             return
@@ -273,6 +293,14 @@ class RestartOrchestrator(
         }
     }
 
+    private fun discardState(target: ServerId) {
+        val s = state.remove(target) ?: return
+        s.permits.forEach { (pid, permit) -> revokeTransfer(target, pid, permit.id) }
+        s.inFlight.forEach { (pid, id) ->
+            if (s.transferResults[pid]?.getNow(false) != true) revokeTransfer(target, pid, id)
+        }
+    }
+
     private fun abortDrain(target: ServerId, detail: String) {
         val silent = options.isSilent(target)
         resolveAfterManualReview(target)
@@ -284,26 +312,44 @@ class RestartOrchestrator(
         }
     }
 
-    private fun TargetState.hasRejectedTransfer(): Boolean =
-        transferResults.values.any { it.isDone && !it.getNow(false) }
+    // An absent backend connection alone is ambiguous during a server switch.
+    private fun TargetState.hasRejectedTransfer(target: ServerId): Boolean =
+        transferResults.any { (pid, result) ->
+            result.isDone && !result.getNow(false) && (proxy.isOnline(pid) || pid in proxy.playersOn(target))
+        }
 
     private fun dispatchDueBatches(target: ServerId, cfg: QueueRestartConfig, s: TargetState, now: Instant) {
         val intervalMillis = (cfg.drain.batchIntervalTicks * 50L) // 1 tick = 50ms
         while (s.pendingBatches.isNotEmpty() && (s.nextBatchAt == null || !now.isBefore(s.nextBatchAt))) {
-            val batch = s.pendingBatches.removeFirst()
-            val hub = hubResolver.resolve(cfg.hubServer, cfg.fallbackHubs)
             val stillOnSource = proxy.playersOn(target)
-            for (pid in batch) {
+            for (pid in s.pendingBatches.removeFirst()) {
                 if (pid !in stillOnSource) continue
-                val transfer = if (hub == null) {
-                    CompletableFuture.completedFuture(false)
-                } else {
-                    drainResult { proxy.transferPlayerAwaitable(pid, hub).toCompletableFuture() }
-                }
-                s.transferResults[pid] = transfer
-                if (transfer.isDone && !transfer.getNow(false)) return
+                val id = UUID.randomUUID()
+                s.permits[pid] = Permit(id, drainResult { prepareTransfer(target, pid, id) }, now)
             }
             s.nextBatchAt = now.plusMillis(intervalMillis)
+        }
+
+        // Only the active tick may dispatch. A late ACK after an abort cannot move a player.
+        if (s.permits.isEmpty()) return
+        val hub = hubResolver.resolve(cfg.hubServer, cfg.fallbackHubs)
+        val source = proxy.playersOn(target)
+        val iterator = s.permits.iterator()
+        while (iterator.hasNext()) {
+            val (pid, permit) = iterator.next()
+            val stale = !now.isBefore(permit.requested.plusSeconds(6))
+            if (!permit.ready.isDone && !stale) continue
+            iterator.remove()
+            val transfer = if (hub == null || stale || !permit.ready.getNow(false) || pid !in source) {
+                CompletableFuture.completedFuture(false)
+            } else {
+                drainResult { proxy.transferPlayerAwaitable(pid, hub).toCompletableFuture() }
+            }
+            s.transferResults[pid] = transfer
+            // Do not revoke on success. The source may process the quit after
+            // the proxy sees the destination connect. Consumption or expiry closes it.
+            s.inFlight[pid] = permit.id
+            if (transfer.isDone && !transfer.getNow(false) && (proxy.isOnline(pid) || pid in source)) return
         }
     }
 
@@ -364,7 +410,7 @@ class RestartOrchestrator(
         }
 
         coordinator.restartSent(preparedBaseline)
-        state.remove(target)
+        discardState(target)
     }
 
     /** Operator-only reset after manually verifying an uncertain backend state. */
@@ -373,7 +419,7 @@ class RestartOrchestrator(
         val coordinator = registry.get(target)
         if (coordinator.state == RestartState.IDLE) return false
         coordinator.forceResetAfterReview()
-        state.remove(target)
+        discardState(target)
         options.clear(target)
         pendingArmStore.clear(target)
         broadcaster.cancel(target)

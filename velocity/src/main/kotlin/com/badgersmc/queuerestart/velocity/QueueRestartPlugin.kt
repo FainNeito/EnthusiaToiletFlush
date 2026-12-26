@@ -225,6 +225,8 @@ class QueueRestartPlugin @Inject constructor(
             options = backendOptions,
             companionIdentity = freshCompanionIdentity,
             prepareDrain = pluginMessageAdapter::prepareDrain,
+            prepareTransfer = pluginMessageAdapter::prepareTransfer,
+            revokeTransfer = pluginMessageAdapter::revokeTransfer,
             onDrainAborted = { target, reason ->
                 logger.warn("queue-restart: {} drain aborted: {}", target.value, reason)
                 if (networkServiceReady.get()) networkService.abortBackendDrain(target, reason)

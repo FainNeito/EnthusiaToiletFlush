@@ -16,6 +16,8 @@ import com.badgersmc.queuerestart.velocity.domain.id.PlayerId
 import com.badgersmc.queuerestart.velocity.domain.id.ServerId
 import org.slf4j.LoggerFactory
 import java.util.UUID
+import com.badgersmc.queuerestart.common.protocol.TransferPermit
+import com.badgersmc.queuerestart.common.protocol.Message
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -51,13 +53,35 @@ class PluginMessageAdapter(
 
     private val drainPreparations = ConcurrentHashMap<Pair<ServerId, UUID>, CompletableFuture<Boolean>>()
 
+    private val scoped = ConcurrentHashMap.newKeySet<ServerId>()
+    private val probes = ConcurrentHashMap.newKeySet<Pair<ServerId, UUID>>()
+
+    fun prepareTransfer(target: ServerId, player: PlayerId, id: UUID): CompletableFuture<Boolean> {
+        if (target !in scoped) return CompletableFuture.completedFuture(true)
+        return request(target, id, TransferPermit(id, player.uuid))
+    }
+
+    fun revokeTransfer(target: ServerId, player: PlayerId, id: UUID) {
+        if (target !in scoped) return
+        runCatching {
+            val revoke = TransferPermit(id, player.uuid, revoke = true)
+            transport.send(target, codec.encode(revoke, ControlDirection.PROXY_TO_BACKEND, target.value))
+        }.onFailure { LOGGER.warn("Transfer permit cleanup failed on {}; relying on expiry", target.value, it) }
+    }
+
     fun prepareDrain(target: ServerId, restoreAfterSeconds: Int): CompletableFuture<Boolean> {
         val request = PrepareDrainMessage(UUID.randomUUID(), restoreAfterSeconds)
-        val key = target to request.requestId
+        probes.add(target to request.requestId)
+        return request(target, request.requestId, request)
+    }
+
+    private fun request(target: ServerId, id: UUID, request: Message): CompletableFuture<Boolean> {
+        val key = target to id
         val result = CompletableFuture<Boolean>()
         drainPreparations[key] = result
         result.completeOnTimeout(false, 5, TimeUnit.SECONDS).whenComplete { _, _ ->
             drainPreparations.remove(key, result)
+            probes.remove(key)
         }
         try {
             transport.send(target, codec.encode(request, ControlDirection.PROXY_TO_BACKEND, target.value))
@@ -97,7 +121,14 @@ class PluginMessageAdapter(
             return
         }
         when (message) {
-            is PrepareDrainResultMessage -> drainPreparations[source to message.requestId]?.complete(message.ready)
+            is PrepareDrainResultMessage -> {
+                val key = source to message.requestId
+                val future = drainPreparations.remove(key) ?: return
+                if (probes.remove(key)) {
+                    if (message.scoped) scoped.add(source) else scoped.remove(source)
+                }
+                future.complete(message.ready)
+            }
             is DrainAckMessage -> drainAckHandlers.forEach { it(source, message.remainingPlayers) }
             is CheckHacksResultMessage -> {
                 // SECURITY (REQ-090, finding B): forward the source server
