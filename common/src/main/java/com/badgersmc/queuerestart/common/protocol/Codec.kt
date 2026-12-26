@@ -32,10 +32,18 @@ class Codec {
                     out.writeInt(message.restoreAfterSeconds)
                 }
                 is PrepareDrainResultMessage -> {
-                    out.writeByte(TYPE_PREPARE_DRAIN_RESULT.toInt())
+                    out.writeByte((if (message.scoped) TYPE_SCOPED_READY else TYPE_PREPARE_DRAIN_RESULT).toInt())
                     out.writeLong(message.requestId.mostSignificantBits)
                     out.writeLong(message.requestId.leastSignificantBits)
                     out.writeBoolean(message.ready)
+                }
+                is TransferPermit -> {
+                    out.writeByte(TYPE_PERMIT.toInt())
+                    out.writeLong(message.requestId.mostSignificantBits)
+                    out.writeLong(message.requestId.leastSignificantBits)
+                    out.writeLong(message.playerId.mostSignificantBits)
+                    out.writeLong(message.playerId.leastSignificantBits)
+                    out.writeBoolean(message.revoke)
                 }
                 is RestartNowMessage -> {
                     out.writeByte(TYPE_RESTART_NOW.toInt())
@@ -71,7 +79,12 @@ class Codec {
                 TYPE_DRAIN_ACK -> DrainAckMessage(input.readInt()).also { requireFullyConsumed(input) }
                 TYPE_PREPARE_DRAIN -> PrepareDrainMessage(UUID(input.readLong(), input.readLong()), input.readInt())
                     .also { requireFullyConsumed(input) }
-                TYPE_PREPARE_DRAIN_RESULT -> PrepareDrainResultMessage(UUID(input.readLong(), input.readLong()), input.readBoolean())
+                TYPE_PERMIT -> TransferPermit(
+                    UUID(input.readLong(), input.readLong()), UUID(input.readLong(), input.readLong()), input.readBoolean(),
+                ).also { requireFullyConsumed(input) }
+                TYPE_PREPARE_DRAIN_RESULT, TYPE_SCOPED_READY -> PrepareDrainResultMessage(
+                    UUID(input.readLong(), input.readLong()), input.readBoolean(), type == TYPE_SCOPED_READY,
+                )
                     .also { requireFullyConsumed(input) }
                 TYPE_RESTART_NOW -> {
                     val deliveryId = UUID(input.readLong(), input.readLong())
@@ -111,6 +124,8 @@ class Codec {
         const val TYPE_DRAIN_ACK: Byte = 0x02
         const val TYPE_PREPARE_DRAIN: Byte = 0x03
         const val TYPE_PREPARE_DRAIN_RESULT: Byte = 0x04
+        const val TYPE_SCOPED_READY: Byte = 0x05
+        const val TYPE_PERMIT: Byte = 0x06
         const val TYPE_RESTART_NOW: Byte = 0x10
         const val TYPE_RESTART_CANCEL: Byte = 0x11
         const val TYPE_CHECK_HACKS_RESULT: Byte = 0x20

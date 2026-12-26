@@ -104,6 +104,33 @@ class RestartDrainSettlementTest {
     }
 
     @Test
+    fun `failed transfer settles when disconnected from proxy and source`() {
+        val proxy = SettlementProxy(player, hub)
+        val transfer = CompletableFuture<Boolean>()
+        proxy.transferResult = transfer
+        val audience = SettlementAudience(proxy)
+        val fixture = fixture(proxy, audience)
+        val t0 = Instant.EPOCH
+        fixture.registry.get(survival).arm(cohort(), durationSeconds = 10)
+        fixture.orchestrator.tick(t0)
+        assertThat(fixture.orchestrator.prepareRestartHandoff(survival, fixture.baseline)).isTrue()
+        fixture.orchestrator.tick(t0.plusSeconds(10))
+        fixture.orchestrator.tick(t0.plusSeconds(11))
+        assertThat(proxy.transfers).isEqualTo(1)
+
+        proxy.playersOnTarget.clear()
+        fixture.orchestrator.tick(t0.plusSeconds(12))
+        assertThat(fixture.registry.get(survival).state.name).isEqualTo("DRAINING")
+        assertThat(fixture.dispatches[0]).isZero()
+
+        proxy.online = false
+        transfer.complete(false)
+        fixture.orchestrator.tick(t0.plusSeconds(13))
+        assertThat(fixture.dispatches[0]).isEqualTo(1)
+        assertThat(fixture.aborts).isEmpty()
+    }
+
+    @Test
     fun `failed transfer aborts even when the player independently leaves the source`() {
         val proxy = SettlementProxy(player, hub)
         val transfer = CompletableFuture<Boolean>()
@@ -285,12 +312,36 @@ class RestartDrainSettlementTest {
         assertThat(fixture.aborts).hasSize(1)
     }
 
+    @Test
+    fun `unacknowledged transfer expires and cannot move anyone after abort`() {
+        val proxy = SettlementProxy(player, hub)
+        val permit = CompletableFuture<Boolean>()
+        val revoked = mutableListOf<PlayerId>()
+        val fixture = fixture(proxy, SettlementAudience(proxy), permit = permit, revoked = revoked)
+        val now = Instant.EPOCH
+        fixture.registry.get(survival).arm(cohort(), durationSeconds = 5)
+        fixture.orchestrator.tick(now)
+        assertThat(fixture.orchestrator.prepareRestartHandoff(survival, fixture.baseline)).isTrue()
+        fixture.orchestrator.tick(now.plusSeconds(5))
+        fixture.orchestrator.tick(now.plusSeconds(6))
+        assertThat(proxy.transfers).isZero()
+        fixture.orchestrator.tick(now.plusSeconds(12))
+        permit.complete(true)
+        fixture.orchestrator.tick(now.plusSeconds(13))
+        assertThat(proxy.transfers).isZero()
+        assertThat(revoked).containsExactly(player)
+        assertThat(fixture.aborts).hasSize(1)
+        assertThat(fixture.dispatches[0]).isZero()
+    }
+
     private fun fixture(
         proxy: SettlementProxy,
         audience: SettlementAudience,
         preparation: CompletableFuture<Boolean> = CompletableFuture.completedFuture(true),
         prepare: () -> CompletableFuture<Boolean> = { preparation },
         batchSize: Int = 10,
+        permit: CompletableFuture<Boolean> = CompletableFuture.completedFuture(true),
+        revoked: MutableList<PlayerId> = mutableListOf(),
     ): Fixture {
         val registry = CoordinatorRegistry()
         val messaging = SettlementMessaging()
@@ -330,6 +381,8 @@ class RestartDrainSettlementTest {
             pendingArmStore = pending,
             companionIdentity = { baseline },
             prepareDrain = { _, _ -> prepare() },
+            prepareTransfer = { _, _, _ -> permit },
+            revokeTransfer = { _, pid, _ -> revoked.add(pid) },
             onDrainAborted = { _, reason -> aborts += reason },
             onRestartDispatchCommitted = { _, _, _ ->
                 dispatches[0]++
@@ -358,7 +411,8 @@ class RestartDrainSettlementTest {
         var throwOnTransfer = false
         var transferResult: CompletionStage<Boolean> = CompletableFuture.completedFuture(true)
 
-        override fun isOnline(playerId: PlayerId) = true
+        var online = true
+        override fun isOnline(playerId: PlayerId) = online
         override fun permissionsOf(playerId: PlayerId): Set<String> = emptySet()
         override fun isReachable(serverId: ServerId) = serverId == hub
         override fun playersOn(serverId: ServerId): Set<PlayerId> = playersOnTarget.toSet()

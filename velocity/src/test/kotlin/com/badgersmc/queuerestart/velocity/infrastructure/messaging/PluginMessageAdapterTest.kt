@@ -15,6 +15,7 @@ import com.badgersmc.queuerestart.velocity.domain.id.ServerId
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import java.util.UUID
+import com.badgersmc.queuerestart.common.protocol.TransferPermit
 
 class PluginMessageAdapterTest {
     private val secret = "0123456789abcdef0123456789abcdef"
@@ -27,6 +28,30 @@ class PluginMessageAdapterTest {
     }
 
     private val target = ServerId("survival")
+
+    @Test
+    fun `combat backend requires a distinct acknowledged permit for each transfer`() {
+        val transport = FakeTransport()
+        val adapter = PluginMessageAdapter(transport, secureCodec())
+        val codec = secureCodec()
+        fun sent() = codec.decode(transport.sent.last().payload, ControlDirection.PROXY_TO_BACKEND, target.value)
+        fun ack(msg: PrepareDrainResultMessage) = adapter.handleInbound(
+            target, codec.encode(msg, ControlDirection.BACKEND_TO_PROXY, target.value),
+        )
+        val ready = adapter.prepareDrain(target, 150)
+        ack(PrepareDrainResultMessage((sent() as PrepareDrainMessage).requestId, true, scoped = true))
+        assertThat(ready.getNow(false)).isTrue()
+        val player = PlayerId(UUID.randomUUID())
+        val id = UUID.randomUUID()
+        val permit = adapter.prepareTransfer(target, player, id)
+        assertThat(sent()).isEqualTo(TransferPermit(id, player.uuid))
+        ack(PrepareDrainResultMessage(UUID.randomUUID(), true))
+        assertThat(permit).isNotDone()
+        ack(PrepareDrainResultMessage(id, true))
+        assertThat(permit.getNow(false)).isTrue()
+        adapter.revokeTransfer(target, player, id)
+        assertThat(sent()).isEqualTo(TransferPermit(id, player.uuid, revoke = true))
+    }
 
     @Test
     fun `only the matching backend and preparation request can mark a drain ready`() {

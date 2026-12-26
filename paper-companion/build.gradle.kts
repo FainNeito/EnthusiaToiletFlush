@@ -11,6 +11,8 @@ dependencies {
 
     compileOnly("io.papermc.paper:paper-api:1.21.4-R0.1-SNAPSHOT")
     testImplementation("io.papermc.paper:paper-api:1.21.4-R0.1-SNAPSHOT")
+    // Optional local integration run against the server fork. Never package it.
+    providers.gradleProperty("combatLogApi").orNull?.let { testRuntimeOnly(files(it)) }
 
     // CheckHacks is private; the bridge subscribes via reflection so we
     // do not need its types on the compile classpath. Drop a
@@ -55,4 +57,8 @@ repositories {
 
 kotlin {
     jvmToolchain(21)
+}
+
+tasks.test {
+    systemProperty("expectCombatApi", providers.gradleProperty("combatLogApi").isPresent)
 }

@@ -12,12 +12,15 @@ object DrainRequestMessage : Message
 
 data class DrainAckMessage(val remainingPlayers: Int) : Message
 
-/** Prepare a backend for a player transfer, with a bounded protection suspension. */
+/** Drain readiness probe. Retain the lease field for wire compatibility. */
 data class PrepareDrainMessage(val requestId: UUID, val restoreAfterSeconds: Int) : Message {
     init { require(restoreAfterSeconds in 1..930) { "Invalid drain preparation lease" } }
 }
 
-data class PrepareDrainResultMessage(val requestId: UUID, val ready: Boolean) : Message
+// Separate reply type makes old proxies fail closed on combat-enabled servers.
+data class PrepareDrainResultMessage(val requestId: UUID, val ready: Boolean, val scoped: Boolean = false) : Message
+
+data class TransferPermit(val requestId: UUID, val playerId: UUID, val revoke: Boolean = false) : Message
 
 
 enum class RestartMode(val code: Byte) {
